@@ -1,0 +1,22 @@
+[Unit]
+Description=Arkadia modular guild bot
+After=network.target
+
+[Service]
+Type=simple
+User=arkadiabot
+Group=arkadiabot
+WorkingDirectory=/opt/arkadiabot
+EnvironmentFile=/etc/arkadiabot.env
+ExecStart=/opt/arkadiabot/arkadiabot
+Restart=on-failure
+RestartSec=3
+StateDirectory=arkadiabot
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

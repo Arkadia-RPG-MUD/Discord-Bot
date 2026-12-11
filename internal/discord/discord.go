@@ -1,0 +1,335 @@
+// Package discord implements Discord's signed HTTP interactions, without a gateway or external SDK.
+package discord
+
+import (
+	"arkadia-bot/internal/catalog"
+	"arkadia-bot/internal/core"
+	"arkadia-bot/internal/timer"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type M = map[string]any
+type Option struct {
+	Name    string   `json:"name"`
+	Focused bool     `json:"focused"`
+	Value   any      `json:"value"`
+	Options []Option `json:"options"`
+}
+type Component struct {
+	CustomID   string      `json:"custom_id"`
+	Value      string      `json:"value"`
+	Components []Component `json:"components"`
+	Component  *Component  `json:"component"`
+}
+type Interaction struct {
+	ID      string `json:"id"`
+	Type    int    `json:"type"`
+	Guild   string `json:"guild_id"`
+	Channel string `json:"channel_id"`
+	Member  struct {
+		Roles []string `json:"roles"`
+		User  struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	} `json:"member"`
+	Data struct {
+		Name       string      `json:"name"`
+		Options    []Option    `json:"options"`
+		CustomID   string      `json:"custom_id"`
+		Components []Component `json:"components"`
+	} `json:"data"`
+}
+type Handler struct {
+	Router         *core.Router
+	PublicKey      ed25519.PublicKey
+	Guild, Channel string
+	Roles          map[string]bool
+	Zone           *time.Location
+	PublicCards    bool
+}
+
+func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	body, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
+	if e != nil {
+		http.Error(w, "bad body", 400)
+		return
+	}
+	sig, e := hex.DecodeString(r.Header.Get("X-Signature-Ed25519"))
+	ts := r.Header.Get("X-Signature-Timestamp")
+	sec, te := strconv.ParseInt(ts, 10, 64)
+	age := time.Since(time.Unix(sec, 0))
+	if e != nil || te != nil || age > 5*time.Minute || age < -time.Minute || len(h.PublicKey) != ed25519.PublicKeySize || !ed25519.Verify(h.PublicKey, append([]byte(ts), body...), sig) {
+		http.Error(w, "invalid signature", 401)
+		return
+	}
+	var i Interaction
+	if json.Unmarshal(body, &i) != nil {
+		http.Error(w, "invalid JSON", 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(h.handle(r.Context(), i))
+}
+func msg(s string) M {
+	return M{"type": 4, "data": M{"content": s, "flags": 64, "allowed_mentions": M{"parse": []string{}}}}
+}
+func (h Handler) authorized(i Interaction) bool {
+	if i.Guild != h.Guild || h.Guild == "" || i.Member.User.ID == "" || (h.Channel != "" && i.Channel != h.Channel) {
+		return false
+	}
+	for _, role := range i.Member.Roles {
+		if h.Roles[role] {
+			return true
+		}
+	}
+	return false
+}
+func (h Handler) handle(ctx context.Context, i Interaction) M {
+	if i.Type == 1 {
+		return M{"type": 1}
+	}
+	if !h.authorized(i) {
+		if i.Type == 4 {
+			return M{"type": 8, "data": M{"choices": []M{}}}
+		}
+		return msg("Brak uprawnień do rejestru gildii.")
+	}
+	p := map[string]string{}
+	cmd := ""
+	module := "timer"
+	update := false
+	switch i.Type {
+	case 2, 4:
+		if i.Data.Name != "bot" || len(i.Data.Options) != 1 || len(i.Data.Options[0].Options) != 1 {
+			return msg("Nieznana komenda")
+		}
+		module = i.Data.Options[0].Name
+		sub := i.Data.Options[0].Options[0]
+		cmd = sub.Name
+		for _, o := range sub.Options {
+			p[o.Name] = fmt.Sprint(o.Value)
+		}
+		if i.Type == 4 {
+			choices := []M{}
+			if module == "timer" && (cmd == "add" || cmd == "check") {
+				v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: "check", Params: map[string]string{"name": p["name"], "kind": p["kind"]}})
+				if e == nil {
+					if entries, ok := v.([]catalog.Entry); ok {
+						for _, entry := range entries {
+							if len(choices) >= 25 {
+								break
+							}
+							if utf8.RuneCountInString(entry.Name) > 100 {
+								continue
+							}
+							choices = append(choices, M{"name": entry.Name, "value": entry.Name})
+						}
+					}
+				}
+			}
+			return M{"type": 8, "data": M{"choices": choices}}
+		}
+	case 3:
+		parts := strings.Split(i.Data.CustomID, ":")
+		if len(parts) != 4 || parts[0] != "timer" {
+			return msg("Nieznana akcja")
+		}
+		p["id"] = parts[2]
+		p["version"] = parts[3]
+		if parts[1] == "edit" {
+			v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: "show", Params: p})
+			if e != nil {
+				return msg(e.Error())
+			}
+			item := v.(timer.View)
+			if item.Archived {
+				return msg("Przedmiot zarchiwizowany")
+			}
+			return h.modal(item)
+		}
+		if parts[1] != "archive" && parts[1] != "refresh" {
+			return msg("Nieznana akcja")
+		}
+		cmd = parts[1]
+		if cmd == "refresh" {
+			cmd = "show"
+		}
+		update = true
+	case 5:
+		parts := strings.Split(i.Data.CustomID, ":")
+		if len(parts) != 4 || parts[0] != "timer" || parts[1] != "save" {
+			return msg("Nieznany formularz")
+		}
+		p["id"] = parts[2]
+		p["version"] = parts[3]
+		for _, c := range i.Data.Components {
+			for _, f := range c.Components {
+				p[f.CustomID] = f.Value
+			}
+			if c.Component != nil {
+				p[c.Component.CustomID] = c.Component.Value
+			}
+		}
+		cmd = "edit"
+		update = true
+	default:
+		return msg("Nieznana interakcja")
+	}
+	v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: cmd, Params: p, Actor: "discord/" + i.Member.User.ID})
+	if e != nil {
+		return msg(e.Error())
+	}
+	switch x := v.(type) {
+	case timer.View:
+		return h.card(x, update, h.PublicCards && h.Channel != "")
+	case []catalog.Entry:
+		if len(x) == 0 {
+			return msg("Brak dopasowań w katalogu.")
+		}
+		var b strings.Builder
+		for _, entry := range x {
+			line := fmt.Sprintf("%s · %s %s\n", entry.Kind, escape(entry.Name), escape(entry.Region))
+			if utf8.RuneCountInString(b.String()+line) > 1750 {
+				b.WriteString("… zawęź wyszukiwanie")
+				break
+			}
+			b.WriteString(line)
+		}
+		return msg(b.String())
+	case []timer.View:
+		if len(x) == 0 {
+			return msg("Brak przedmiotów.")
+		}
+		var b strings.Builder
+		for _, v := range x {
+			line := fmt.Sprintf("`%s` · %s · <t:%d:R> · %s\n", v.ID, escape(v.Name), v.ExpiresAt.Unix(), v.Status)
+			if utf8.RuneCountInString(b.String()+line) > 1750 {
+				b.WriteString("… więcej w WWW; użyj /bot timer show id:…")
+				break
+			}
+			b.WriteString(line)
+		}
+		return msg(b.String())
+	default:
+		return msg("OK")
+	}
+}
+func escape(s string) string {
+	return strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "`", "\\`", "~", "\\~", "<", "‹", ">", "›", "\n", " ").Replace(s)
+}
+func (h Handler) card(v timer.View, update, public bool) M {
+	scope := "Tylko nasz · " + v.Owner
+	if len(v.Allies) > 0 {
+		scope = "Wspólny · " + v.Owner + ", " + strings.Join(v.Allies, ", ")
+	}
+	title := "🔑 "
+	if v.Kind == "magic" {
+		title = "🔮 "
+	}
+	color := 0x46a36a
+	if v.Status != "active" {
+		color = 0xc94a52
+	}
+	desc := fmt.Sprintf("%s\n📍 %s\nWyjęto: <t:%d:F>\n⏰ Wygasa: <t:%d:F> (<t:%d:R>)\nWażność: %d h · %s", escape(scope), escape(v.Location), v.TakenAt.Unix(), v.ExpiresAt.Unix(), v.ExpiresAt.Unix(), v.Hours, v.Status)
+	data := M{"embeds": []M{{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{}}
+	if !v.Archived {
+		buttons := []M{}
+		for _, b := range []struct {
+			cmd, label string
+			style      int
+		}{{"edit", "Edytuj", 1}, {"refresh", "Odśwież", 2}, {"archive", "Archiwizuj", 4}} {
+			buttons = append(buttons, M{"type": 2, "style": b.style, "label": b.label, "custom_id": fmt.Sprintf("timer:%s:%s:%d", b.cmd, v.ID, v.Version)})
+		}
+		data["components"] = []M{{"type": 1, "components": buttons}}
+	}
+	typ := 4
+	if update {
+		typ = 7
+	} else if !public {
+		data["flags"] = 64
+	}
+	return M{"type": typ, "data": data}
+}
+func (h Handler) modal(v timer.View) M {
+	fields := []M{}
+	for _, f := range []struct {
+		id, label, value string
+		required         bool
+		max              int
+	}{{"taken_at", "Data wyjęcia (RRRR-MM-DD GG:MM)", v.TakenAt.In(h.Zone).Format(time.RFC3339), true, 35}, {"hours", "Ważność (godziny)", strconv.Itoa(v.Hours), true, 5}, {"allies", "Sojusznicy (po przecinku)", strings.Join(v.Allies, ", "), false, 800}, {"location", "Lokalizacja", v.Location, false, 150}, {"name", "Nazwa", v.Name, true, 150}} {
+		fields = append(fields, M{"type": 18, "label": f.label, "component": M{"type": 4, "style": 1, "custom_id": f.id, "value": f.value, "required": f.required, "max_length": f.max}})
+	}
+	return M{"type": 9, "data": M{"custom_id": fmt.Sprintf("timer:save:%s:%d", v.ID, v.Version), "title": "Edytuj timer", "components": fields}}
+}
+func option(name, desc string, required bool, typ int, choices ...string) M {
+	m := M{"type": typ, "name": name, "description": desc, "required": required}
+	if len(choices) > 0 {
+		a := []M{}
+		for _, c := range choices {
+			a = append(a, M{"name": c, "value": c})
+		}
+		m["choices"] = a
+	}
+	return m
+}
+func sub(name, desc string, opts ...M) M {
+	m := M{"type": 1, "name": name, "description": desc}
+	if len(opts) > 0 {
+		m["options"] = opts
+	}
+	return m
+}
+func nameOption() M {
+	m := option("name", "Nazwa klucza lub magii", true, 3)
+	m["autocomplete"] = true
+	return m
+}
+func Command() M {
+	id := option("id", "ID przedmiotu", true, 3)
+	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("status", "Filtr", false, 3, "active", "expired", "archived", "all"), option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("archive", "Archiwizuj przedmiot", id)}}}}
+}
+
+// Register uses POST upsert for /bot; it does not overwrite unrelated commands.
+func Register(ctx context.Context, app, guild, token string) error {
+	if app == "" || guild == "" || token == "" {
+		return fmt.Errorf("DISCORD_APP_ID, DISCORD_GUILD_ID i DISCORD_BOT_TOKEN są wymagane")
+	}
+	for _, s := range []string{app, guild} {
+		if _, e := strconv.ParseUint(s, 10, 64); e != nil {
+			return fmt.Errorf("invalid Discord ID")
+		}
+	}
+	b, _ := json.Marshal(Command())
+	url := "https://discord.com/api/v10/applications/" + app + "/guilds/" + guild + "/commands"
+	req, e := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
+	if e != nil {
+		return e
+	}
+	req.Header.Set("Authorization", "Bot "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, e := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if e != nil {
+		return e
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		return fmt.Errorf("Discord %s: %s", res.Status, b)
+	}
+	return nil
+}

@@ -1,0 +1,172 @@
+# Arkadia Bot — framework gildii v0.2
+
+Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
+
+## Architektura
+
+```
+WWW (HTML) ─────┐
+Discord (HTTPS) ├── core.Router ── timer.Service ── timer.Store ── JSON
+Mudlet (REST) ──┘                    │
+                                      └── kolejne moduły niezależnie
+```
+
+- `cmd/arkadiabot` — konfiguracja, składanie modułów, HTTP, zakończenie procesu.
+- `internal/core` — kontrakt modułu i router poleceń. `Request{Module, Command, Params, Actor}`.
+- `internal/timer` — model, walidacja, obliczanie dat, interfejs repozytorium i implementacja plikowa.
+- `internal/webui` — HTML wbudowany w binarkę i REST API.
+- `internal/discord` — rejestracja poleceń, weryfikacja Ed25519, role, karty i formularze.
+- `mudlet` — klient Lua i instrukcja aliasu.
+- `deploy` — systemd i Caddy.
+
+Nowy moduł implementuje `core.Module` (`Name`, `Execute`) i jest rejestrowany w `main`. API Mudleta automatycznie rozpoznaje zarejestrowany moduł; trzeba osobno dodać alias/obsługę prezentacji w Mudlecie, grupę slash commands i prezentację w Discordzie oraz widok WWW. Nie jest to system dynamicznych wtyczek. Warstwę magazynu można wymienić bez zmiany transportów.
+
+## Reguły timera
+
+- Klucz i magia są osobnymi typami (`key`, `magic`). Domyślnie oba mają 120 godzin od momentu wyjęcia, czyli 5 * 24 godzin rzeczywistych, także przy zmianie czasu letniego. Czas nie biegnie według czasu gry.
+- `expires_at = taken_at + hours`. Status obliczany przy odczycie, bez crona. Wygaśnięcie nie usuwa rekordu. Archiwizacja jest ręczna.
+- Jeśli data nie jest podana przy dodaniu, serwer przyjmuje bieżący czas. Format daty: RFC3339 (preferowany, dokładny offset) lub `2026-12-11 14:30` w `APP_TZ`. Daty w pliku zapisujemy w UTC. W niejednoznacznej godzinie zmiany czasu użyj RFC3339.
+- Domyślne czasy konfiguruje `KEY_HOURS` i `MAGIC_HOURS`; wyjątki dla nazw magii w `MAGIC_OVERRIDES_JSON`, np. `{"przykładowy amulet":192}`. To wyłącznie przykładowa wartość, nie ustalenie mechaniki gry. Przy dodaniu ręczne `hours` ma pierwszeństwo. Zmiana konfiguracji nie zmienia wcześniejszych wpisów.
+- Gildia właściciela to `APP_GUILD`. Brak sojuszników oznacza własny przedmiot; dowolna lista (do 15) oznacza wspólny. Powtórzenia i nazwa własnej gildii są usuwane z listy. Gildie są na razie tekstem, nie osobnymi kontami ani ACL.
+- Lokalizacja jest opcjonalna. Każdy przedmiot ma osobne ID nawet przy identycznej nazwie, datę aktualizacji, twórcę i ostatniego edytora. WWW i przyciski Discorda używają wersji rekordu do ochrony przed nieaktualną edycją. Bezpośrednie komendy mogą podać wersję w API; inaczej ostatni zapis wygrywa.
+
+## Katalog przedmiotów (nowość v0.2)
+
+64 klucze z przekazanej tabeli, wraz z regionem, opisem i polem ID lokacji (puste tam, gdzie brak danych), są wbudowane w binarkę z `internal/catalog/keys.json`. Katalog magii pochodzi z `https://github.com/tjurczyk/arkadia-data/blob/master/magics_data.json` (format v2, mapa `magics`). Przed uruchomieniem wykonaj:
+
+```sh
+./scripts/import-magics.sh
+# albo skopiuj plik z profilu Mudleta:
+./scripts/import-magics.sh /ścieżka/do/magics_data_v2.json
+```
+
+Wymaga curl i python3 (tylko importer); domyślny plik `data/magics_data.json` można zmienić przez `MAGIC_CATALOG_FILE`. Po aktualizacji zrestartuj serwer. Brak pliku pozwala uruchomić serwer w trybie katalogu kluczy; nieznana magia zostanie odrzucona, a nie dodana bez weryfikacji. Pełnej bazy magii nie dołączono, ponieważ nie udało się pobrać pliku do środowiska budowania; importer pobiera ją na Twoim serwerze. Wyszukiwanie i rozpoznawanie nazw nie uwzględnia wielkości liter ani polskich znaków, wymaga pełnej nazwy przy dodawaniu. Odmiany z `regexps` nie są jeszcze używane do automatycznego wykrywania zdarzeń gry. Katalog jest źródłem walidacji, nie potwierdzeniem posiadania przedmiotu w grze.
+
+## 1. Uruchomienie lokalne
+
+Zainstaluj Go >=1.23 z repozytorium Ubuntu jeśli dostępny lub https://go.dev/dl/. Następnie w katalogu projektu:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+# Wygeneruj dwa RÓŻNE sekrety, np. openssl rand -hex 32 (dwa razy).
+# Wstaw do .env jako WEB_PASSWORD i API_TOKEN.
+set -a; . ./.env; set +a
+make build   # lub CGO_ENABLED=0 go build -o arkadiabot ./cmd/arkadiabot
+./arkadiabot
+```
+
+WWW: http://127.0.0.1:8080/ (Basic Auth). Health: http://127.0.0.1:8080/healthz. Dostęp z innego komputera na etapie testu np. przez tunel SSH: `ssh -L 8080:127.0.0.1:8080 user@server`.
+
+## 2. Discord
+
+1. Utwórz aplikację na https://discord.com/developers/applications. Włącz instalację na serwerze (Guild Install), dodaj aplikację do swojego serwera z zakresami `bot` i `applications.commands`, zapewnij dostęp do kanału i możliwość wysyłania embedów. Nie potrzebujesz Message Content Intent.
+2. Z General Information skopiuj Application ID i Public Key; z Bot skopiuj token. W Discordzie włącz Developer Mode, skopiuj ID serwera, ról uprawnionych do rejestru oraz opcjonalnie kanału. Ustaw odpowiednie `DISCORD_*` w `.env`. Token służy wyłącznie do rejestracji poleceń; nie jest potrzebny podczas normalnej obsługi HTTP.
+3. Wystaw publiczny adres HTTPS poprzez reverse proxy (patrz wdrożenie). W Developer Portal ustaw Interactions Endpoint URL: `https://bot.example.org/discord/interactions`. Serwer musi już działać z poprawnym kluczem publicznym. Obsługuje PING i odrzuca błędne podpisy.
+4. Zarejestruj komendę na swoim serwerze:
+
+```sh
+set -a; . ./.env; set +a
+./arkadiabot register-discord
+```
+
+Użyj dedykowanej aplikacji; rejestracja aktualizuje istniejącą komendę `/bot` tej aplikacji. Inne nazwy komend pozostają bez zmian. Polecenia są typu slash, z polami wyboru Discorda (nie tekstowe wiadomości).
+
+| Komenda | Parametry |
+|---|---|
+| `/bot timer add` | `name` (autocomplete), opcjonalnie `allies`, `taken_at` |
+| `/bot timer check` | `name` (fragment nazwy) |
+| `/bot timer list` | `status` (domyślnie active), opcjonalnie `kind` |
+| `/bot timer show` | `id` |
+| `/bot timer edit` | `id`, opcjonalnie `taken_at`, `hours`, `allies`, `location` |
+| `/bot timer archive` | `id` |
+
+Przykład: `/bot timer add name:azurowy kościstobiały amulet allies:AL, OS`. Wpisujesz wartości do odpowiednich pól Discorda. Przyciski **Edytuj**, **Odśwież**, **Archiwizuj** dostępne na karcie. W formularzu możesz też zmienić nazwę (na znaną w katalogu tego samego typu) i usunąć sojuszników przez wyczyszczenie pola. Przyciski modyfikują tylko rejestr, nie wysyłają komend do gry.
+
+Domyślnie odpowiedzi są prywatne (ephemeral). Aby wyświetlać karty publicznie, ustaw `DISCORD_PUBLIC_CARDS=true` i `DISCORD_CHANNEL_ID` na **prywatny kanał gildii**, z właściwymi uprawnieniami widoczności. Lista i błędy pozostają prywatne. Ustawienie kanału ogranicza również wywołania. Dostęp do każdej akcji wymaga jednej z `DISCORD_ROLE_IDS` i zgodnego ID serwera. Publiczne karty mogą być widoczne dla wszystkich osób z dostępem do kanału, niezależnie od roli bota. Wszyscy uprawnieni użytkownicy widzą cały rejestr i mogą go edytować. Karty nie synchronizują się automatycznie z innymi kartami ani zmianami z WWW/Mudleta: przycisk Odśwież pobiera bieżące dane, a względna data Discorda aktualizuje się w kliencie. Brak automatycznej publikacji po dodaniu z Mudleta w v0.2.
+
+## 3. Mudlet
+
+W `Scripts` utwórz własny skrypt poza katalogiem `arkadia` i wklej `mudlet/arkadia_bot.lua`. Zmień URL oraz token (HTTPS i API_TOKEN). W `Aliases` utwórz alias poza katalogiem `arkadia`:
+
+Regex:
+```
+^/bot\s+(\w+)\s+(\w+)(?:\s+(.*))?$
+```
+Kod:
+```lua
+ArkadiaBot.command(matches[2], matches[3], matches[4] or "")
+```
+
+Przykłady (dodawanie bez separatorów; przy edit nadal używamy `|`):
+
+```
+/bot timer add zloty klucz
+/bot timer add KLUCZ zloty klucz AL,OS 2026-12-08 21:22
+/bot timer add MAGIA azurowy koscistobialy amulet AL,OS
+/bot timer check klucz
+/bot timer list active
+/bot timer list all | magic
+/bot timer show ID
+/bot timer edit ID | 2026-12-08 21:22 | 120
+/bot timer archive ID
+```
+
+Przy `add`: opcjonalny typ KLUCZ/MAGIA, pełna nazwa, opcjonalne skróty gildii WIELKIMI LITERAMI po przecinku, opcjonalna data. Brak daty = czas serwera; sama data = 00:00 w APP_TZ. Jeśli brak gildii lub podano wyłącznie APP_GUILD, przedmiot jest własny. Godziny i lokalizację można zmienić przez edit. Przy `edit`: ID | data | godziny | sojusznicy | lokalizacja; brak końcowego pola zachowuje wartość, podane puste pole sojuszników/lokalizacji usuwa ją. Użyj prawdziwego ID z listy.
+
+Możesz wywołać z własnego triggera Lua po potwierdzonym wyjęciu:
+```lua
+ArkadiaBot.add("key", "nazwa klucza", nil, nil, "AL, OS", "lokalizacja")
+```
+Nie dostarczamy automatycznych triggerów gry, bo nie znamy rzeczywistych komunikatów o wyjęciu. Alias jest ręczny i nie wysyła tekstu do gry. Podlinkowany pakiet `tjurczyk/arkadia` przy aktualizacji nadpisuje własny katalog, dlatego rozszerzenie jest niezależne. Klient korzysta z `postHTTP` i `sysPostHttpDone`; nie był uruchamiany w prawdziwym Mudlecie w środowisku testowym.
+
+## 4. REST API
+
+`POST /api/v1/command`, JSON, `Authorization: Bearer API_TOKEN`. Wszystkie wartości `params` są łańcuchami tekstowymi. Odpowiedź to obiekt lub tablica. Błędy mają klucz `error` i status HTTP 400; uwierzytelnienie 401.
+
+```sh
+curl -sS http://127.0.0.1:8080/api/v1/command \
+  -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"module":"timer","command":"add","params":{"name":"zloty klucz","allies":"AL, OS"}}'
+curl -sS http://127.0.0.1:8080/api/v1/command \
+  -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"module":"timer","command":"list","params":{"status":"all"}}'
+```
+
+W `edit` parametry niewysłane zachowują poprzednią wartość. Opcjonalny `version` zapobiega nadpisaniu zmian. W `show` i `archive` wymagane ID. Nie umieszczaj tokenu w URL.
+
+## 5. Wdrożenie Ubuntu / systemd
+
+Po zbudowaniu binarki i skonfigurowaniu `.env`:
+
+```sh
+sudo useradd --system --user-group --home-dir /var/lib/arkadiabot --shell /usr/sbin/nologin arkadiabot
+sudo install -d -m 755 /opt/arkadiabot
+sudo install -m 755 arkadiabot /opt/arkadiabot/arkadiabot
+sudo install -m 600 .env /etc/arkadiabot.env
+sudoedit /etc/arkadiabot.env
+# WAŻNE: zmień DATA_FILE=/var/lib/arkadiabot/timers.json
+# MAGIC_CATALOG_FILE=/opt/arkadiabot/data/magics_data.json (skopiuj wcześniej zaimportowany plik)
+# LISTEN_ADDR pozostaw 127.0.0.1:8080
+sudo install -m 644 deploy/arkadiabot.service /etc/systemd/system/arkadiabot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now arkadiabot
+sudo journalctl -u arkadiabot -f
+```
+
+Jeśli używasz publicznego Discorda/Mudleta, potrzebujesz poprawnego DNS, publicznie osiągalnego portu HTTPS 443, certyfikatu TLS i odpowiedniego firewall. Przykład Caddy (jeśli nie masz już własnego reverse proxy): zainstaluj Caddy, zmień domenę w `deploy/Caddyfile`, skopiuj konfigurację do `/etc/caddy/Caddyfile` **tylko na nowej instalacji** (na istniejącej dołącz blok bez nadpisywania pozostałych), sprawdź `sudo caddy validate --config /etc/caddy/Caddyfile`, przeładuj `sudo systemctl reload caddy`. Otwórz 80/443 zgodnie z polityką serwera. Nie wystawiaj portu 8080 bezpośrednio do internetu. Caddy przekazuje nagłówek Host, potrzebny w kontroli Origin dla formularzy WWW.
+
+Zarejestruj komendy Discorda z terminala z ustawionymi zmiennymi środowiska; po rejestracji usuń token bota z pliku serwera, jeśli nie jest potrzebny. Zachowaj Public Key. Sekrety trzymaj poza repozytorium.
+
+## 6. Dane, testy i ograniczenia MVP
+
+`DATA_FILE` to atomowo zapisywany plik JSON (mutex, tymczasowy plik, fsync, rename). Nie uruchamiaj dwóch procesów na tym samym pliku. Backup: kopiuj plik danych do bezpiecznej lokalizacji; przy odtwarzaniu zatrzymaj usługę. Nie ma migracji SQL ani wieloinstancyjności. Po wzroście skali warto zaimplementować SQLite pod `timer.Store`. Nie ma pełnego audytu, logowania per użytkownik WWW/Mudlet, deduplikacji ponowionych żądań add ani limitów żądań; przed szerszym dostępem dodaj indywidualne tokeny, rate limiting, kontrolę powtórek i kopie zapasowe. Nie udostępniaj tokenu ani danych osobom spoza gildii. Brak rozdzielenia danych między sojusznikami. Brak automatycznych powiadomień, synchronizacji publicznych kart i mechaniki przenoszenia przedmiotu w grze.
+
+```sh
+make test
+ go vet ./...
+```
+
+Testy sprawdzają cykl życia, 120 godzin przez DST, wyjątki magii, sojuszników, konflikt wersji, trwałość danych, WWW/API oraz symulowane podpisane interakcje Discorda (PING, role, add, formularz i zapis). Rzeczywista rejestracja na Discordzie, Caddy/systemd na docelowym Ubuntu oraz klient Mudlet wymagają osobnego testu integracyjnego.
+
+Dokumentacja zewnętrzna: https://github.com/tjurczyk/arkadia · https://wiki.mudlet.org/w/Manual:Networking_Functions · https://docs.discord.com/developers/interactions/receiving-and-responding · https://docs.discord.com/developers/components/reference

@@ -1,0 +1,117 @@
+package main
+
+import (
+	"arkadia-bot/internal/catalog"
+	"arkadia-bot/internal/core"
+	"arkadia-bot/internal/discord"
+	"arkadia-bot/internal/timer"
+	"arkadia-bot/internal/webui"
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata"
+)
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+func hours(k string, d int) int {
+	n, e := strconv.Atoi(env(k, strconv.Itoa(d)))
+	if e != nil || n < 1 || n > 8760 {
+		log.Fatalf("%s: 1–8760 godzin", k)
+	}
+	return n
+}
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "register-discord" {
+		if e := discord.Register(context.Background(), os.Getenv("DISCORD_APP_ID"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_BOT_TOKEN")); e != nil {
+			log.Fatal(e)
+		}
+		log.Println("Zarejestrowano /bot")
+		return
+	}
+	zone, e := time.LoadLocation(env("APP_TZ", "Europe/Warsaw"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	pass, token := os.Getenv("WEB_PASSWORD"), os.Getenv("API_TOKEN")
+	if len(pass) < 16 || len(token) < 24 || pass == token {
+		log.Fatal("Ustaw różne WEB_PASSWORD (min. 16) i API_TOKEN (min. 24 znaki)")
+	}
+	guild := env("APP_GUILD", "OHM")
+	store, e := timer.Open(env("DATA_FILE", "data/timers.json"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	over := map[string]int{}
+	if raw := os.Getenv("MAGIC_OVERRIDES_JSON"); raw != "" {
+		var input map[string]int
+		if e := json.Unmarshal([]byte(raw), &input); e != nil {
+			log.Fatal("invalid MAGIC_OVERRIDES_JSON")
+		}
+		for k, v := range input {
+			if v < 1 || v > 8760 {
+				log.Fatal("invalid magic override hours")
+			}
+			over[catalog.Normalize(k)] = v
+		}
+	}
+	catalogPath := env("MAGIC_CATALOG_FILE", "data/magics_data.json")
+	if _, err := os.Stat(catalogPath); os.IsNotExist(err) {
+		log.Printf("Brak %s: działa katalog kluczy; zaimportuj magię", catalogPath)
+		catalogPath = ""
+	}
+	cat, e := catalog.Load(catalogPath)
+	if e != nil {
+		log.Fatal(e)
+	}
+	router := core.New()
+	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over}, Now: time.Now})
+	mux := http.NewServeMux()
+	webui.Handler{Router: router, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	if pk := os.Getenv("DISCORD_PUBLIC_KEY"); pk != "" {
+		key, e := hex.DecodeString(pk)
+		if e != nil || len(key) != ed25519.PublicKeySize {
+			log.Fatal("invalid DISCORD_PUBLIC_KEY")
+		}
+		roles := map[string]bool{}
+		for _, r := range strings.Split(os.Getenv("DISCORD_ROLE_IDS"), ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				roles[r] = true
+			}
+		}
+		g := os.Getenv("DISCORD_GUILD_ID")
+		ch := os.Getenv("DISCORD_CHANNEL_ID")
+		public := os.Getenv("DISCORD_PUBLIC_CARDS") == "true"
+		if len(roles) == 0 || g == "" || (public && ch == "") {
+			log.Fatal("Discord requires guild, role IDs; public cards require a channel")
+		}
+		mux.Handle("/discord/interactions", discord.Handler{Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
+	}
+	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(c)
+	}()
+	log.Printf("Arkadia listening on %s", srv.Addr)
+	if e := srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
+		log.Fatal(e)
+	}
+}

@@ -1,0 +1,141 @@
+package webui
+
+import (
+	"arkadia-bot/internal/core"
+	"arkadia-bot/internal/timer"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"html/template"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+//go:embed index.html
+var page string
+
+type Handler struct {
+	Router                       *core.Router
+	User, Password, Token, Guild string
+	Zone                         *time.Location
+}
+
+func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func (h Handler) Register(m *http.ServeMux) {
+	m.HandleFunc("/api/v1/command", h.api)
+	m.HandleFunc("/", h.web)
+}
+func (h Handler) api(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != "POST" {
+		http.Error(w, `{"error":"POST required"}`, 405)
+		return
+	}
+	if h.Token == "" || !equal(r.Header.Get("Authorization"), "Bearer "+h.Token) {
+		http.Error(w, `{"error":"unauthorized"}`, 401)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	var req core.Request
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if e := d.Decode(&req); e != nil {
+		http.Error(w, `{"error":"invalid JSON"}`, 400)
+		return
+	}
+	if d.Decode(new(any)) != io.EOF {
+		http.Error(w, `{"error":"invalid JSON"}`, 400)
+		return
+	}
+	req.Actor = "mudlet/api"
+	v, e := h.Router.Execute(r.Context(), req)
+	if e != nil {
+		w.WriteHeader(400)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+func (h Handler) web(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	u, p, ok := r.BasicAuth()
+	if !ok || !equal(u, h.User) || !equal(p, h.Password) || h.Password == "" {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia"`)
+		http.Error(w, "Wymagane logowanie", 401)
+		return
+	}
+	var errText string
+	if r.Method == "POST" {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Sec-Fetch-Site") == "same-site" {
+			http.Error(w, "Cross-origin POST", 403)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if origin != "https://"+r.Host && origin != "http://"+r.Host {
+			http.Error(w, "Invalid Origin", 403)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if e := r.ParseForm(); e != nil {
+			http.Error(w, "invalid form", 400)
+			return
+		}
+		params := map[string]string{}
+		for k, v := range r.PostForm {
+			if k != "command" && len(v) > 0 {
+				params[k] = v[0]
+			}
+		}
+		_, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: r.PostForm.Get("command"), Params: params, Actor: "www/" + u})
+		if e == nil {
+			http.Redirect(w, r, "/", 303)
+			return
+		}
+		errText = e.Error()
+	} else if r.Method != "GET" {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status == "" {
+		status = "all"
+	}
+	v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "list", Params: map[string]string{"status": status}})
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	var edit *timer.View
+	if id := r.URL.Query().Get("edit"); id != "" {
+		v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "show", Params: map[string]string{"id": id}})
+		if e == nil {
+			i := v.(timer.View)
+			edit = &i
+		} else {
+			errText = e.Error()
+		}
+	}
+	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }, "kind": func(s string) string {
+		if s == "key" {
+			return "Klucz"
+		}
+		return "Magia"
+	}, "status": func(s string) string {
+		return map[string]string{"active": "Aktywny", "expired": "Wygasł", "archived": "Archiwum"}[s]
+	}}).Parse(page))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = t.Execute(w, struct {
+		Guild, Error, Filter string
+		Items                []timer.View
+		Edit                 *timer.View
+	}{h.Guild, errText, status, v.([]timer.View), edit})
+}

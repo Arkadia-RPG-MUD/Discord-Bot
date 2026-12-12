@@ -79,6 +79,19 @@ func TestCatalogEditorWebOnly(t *testing.T) {
 	if w := do(req); w.Code != 200 || !strings.Contains(w.Body.String(), "Zapisz katalog") {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	for _, tc := range []struct{ name, selected string }{
+		{"zloty+klucz", `<option value="Ishtar" selected>Ishtar</option>`},
+		{"szklany+klucz", `<option value="Imperium/Ishtar" selected>Bez zmiany (Imperium/Ishtar)</option>`},
+	} {
+		req := httptest.NewRequest("GET", "/?view=keys&key_edit="+tc.name, nil)
+		req.SetBasicAuth("a", "p")
+		w := do(req)
+		for _, want := range []string{`<select name="region">`, `value="Ishtar"`, `value="Imperium"`, tc.selected} {
+			if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+				t.Fatalf("missing %q: %s", want, w.Body.String())
+			}
+		}
+	}
 	e, _ := c.Resolve("zloty klucz", "key")
 	params := url.Values{"command": {"key_update"}, "name": {"zloty klucz"}, "revision": {e.Revision()}, "location_id": {"12345"}, "region": {"Ishtar"}, "description": {"Brokilon"}, "use_description": {"Skarbiec"}}
 	post := func(auth, origin bool) *httptest.ResponseRecorder {

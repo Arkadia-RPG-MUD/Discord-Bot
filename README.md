@@ -216,3 +216,7 @@ make test
 Testy sprawdzają cykl życia, 120 godzin przez DST, wyjątki magii, sojuszników, konflikt wersji, trwałość danych, WWW/API oraz symulowane podpisane interakcje Discorda (PING, role, add, formularz i zapis). Rzeczywista rejestracja na Discordzie, Caddy/systemd na docelowym Ubuntu oraz klient Mudlet wymagają osobnego testu integracyjnego.
 
 Dokumentacja zewnętrzna: https://github.com/tjurczyk/arkadia · https://wiki.mudlet.org/w/Manual:Networking_Functions · https://docs.discord.com/developers/interactions/receiving-and-responding · https://docs.discord.com/developers/components/reference
+
+### v0.5.1 — Region klucza
+
+W formularzu WWW region jest listą wyboru: Ishtar lub Imperium. Pusta wartość oznacza region nieustalony. Istniejąca wartość historyczna (np. Imperium/Ishtar) może pozostać bez zmian, ale nie można przypisać jej nowemu rekordowi. Walidacja działa także po stronie Go. Nie ma migracji katalogu ani zmian w Discordzie lub Mudlecie.

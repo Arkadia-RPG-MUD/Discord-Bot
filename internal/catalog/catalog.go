@@ -247,6 +247,7 @@ func (c *Catalog) UpdateKey(name, revision string, fields Entry) error {
 	if c.keyPath == "" {
 		return fmt.Errorf("brak zapisywalnego katalogu kluczy")
 	}
+	fields.Region = strings.TrimSpace(fields.Region)
 	fields.LocationID = strings.TrimSpace(fields.LocationID)
 	if fields.LocationID != "" {
 		n, err := strconv.ParseUint(fields.LocationID, 10, 64)
@@ -269,7 +270,11 @@ func (c *Catalog) UpdateKey(name, revision string, fields Entry) error {
 		if revision == "" || revision != e.Revision() {
 			return fmt.Errorf("katalog zmienił się; otwórz formularz ponownie")
 		}
-		e.LocationID, e.Region, e.Description, e.UseDescription = fields.LocationID, strings.TrimSpace(fields.Region), strings.TrimSpace(fields.Description), strings.TrimSpace(fields.UseDescription)
+		// Empty means unknown. Keep an existing legacy value only if unchanged.
+		if fields.Region != "" && fields.Region != "Ishtar" && fields.Region != "Imperium" && fields.Region != e.Region {
+			return fmt.Errorf("region musi być Ishtar lub Imperium (lub nieustalony)")
+		}
+		e.LocationID, e.Region, e.Description, e.UseDescription = fields.LocationID, fields.Region, strings.TrimSpace(fields.Description), strings.TrimSpace(fields.UseDescription)
 		entries[i] = e
 		found = true
 		break

@@ -81,3 +81,51 @@ func TestUpdateKeyWriteFailure(t *testing.T) {
 		t.Fatal("memory changed despite failed write")
 	}
 }
+
+func TestKeyRegionChoices(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "keys.json")
+	if err = c.OpenKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, region := range []string{"Imperium", "Ishtar", ""} {
+		e, _ := c.Resolve("zloty klucz", "key")
+		e.Region = region
+		old, _ := c.Resolve(e.Name, "key")
+		if err := c.UpdateKey(e.Name, old.Revision(), e); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := c.Resolve(e.Name, "key")
+		if got.Region != region {
+			t.Fatal(got)
+		}
+	}
+	e, _ := c.Resolve("zloty klucz", "key")
+	for _, region := range []string{"Brokilon", "Imperium/Ishtar", "ishtar"} {
+		bad := e
+		bad.Region = region
+		if err := c.UpdateKey(e.Name, e.Revision(), bad); err == nil {
+			t.Fatalf("accepted %q", region)
+		}
+	}
+	legacy, _ := c.Resolve("szklany klucz", "key")
+	if legacy.Region != "Imperium/Ishtar" {
+		t.Fatal(legacy)
+	}
+	edit := legacy
+	edit.UseDescription = "test"
+	if err := c.UpdateKey(legacy.Name, legacy.Revision(), edit); err != nil {
+		t.Fatal(err)
+	}
+	reload, _ := Load("")
+	if err := reload.LoadKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := reload.Resolve(legacy.Name, "key")
+	if got.Region != legacy.Region || got.UseDescription != "test" {
+		t.Fatal(got)
+	}
+}

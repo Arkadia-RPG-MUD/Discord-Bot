@@ -41,19 +41,34 @@ func TestLifecycle(t *testing.T) {
 	if _, e = s.Execute(context.Background(), core.Request{Command: "edit", Params: map[string]string{"id": v.ID, "version": "1", "hours": "9"}}); e == nil {
 		t.Fatal("stale update accepted")
 	}
-	now = v.ExpiresAt
-	if call("show", map[string]string{"id": v.ID}).(View).Status != "expired" {
-		t.Fatal("expiry")
+	if list := call("list", nil).([]View); len(list) != 2 || list[0].ID != v.ID || list[0].RemainingHours != 24 {
+		t.Fatal(list)
 	}
-	call("archive", map[string]string{"id": v.ID})
+	now = v.ExpiresAt
+	if list := call("list", nil).([]View); len(list) != 1 || list[0].ID != m.ID {
+		t.Fatal(list)
+	}
+	if _, e = s.Execute(context.Background(), core.Request{Command: "show", Params: map[string]string{"id": v.ID}}); e == nil {
+		t.Fatal("expired visible")
+	}
+	if n, e := store.Prune(now); e != nil || n != 1 {
+		t.Fatal(n, e)
+	}
+	if _, e = store.Get(v.ID); e == nil {
+		t.Fatal("expired not deleted")
+	}
+	if _, e = s.Execute(context.Background(), core.Request{Command: "delete", Params: map[string]string{"id": m.ID, "version": "0"}}); e == nil {
+		t.Fatal("stale delete accepted")
+	}
+	call("delete", map[string]string{"id": m.ID})
 	reopened, e := Open(path)
 	if e != nil {
 		t.Fatal(e)
 	}
-	s.Store = reopened
-	if call("show", map[string]string{"id": v.ID}).(View).Status != "archived" {
-		t.Fatal("persistence")
+	if len(reopened.List()) != 0 {
+		t.Fatal("deletion not persisted")
 	}
+
 }
 
 func TestCatalogAdd(t *testing.T) {
@@ -80,5 +95,23 @@ func TestCatalogAdd(t *testing.T) {
 	}
 	if len(store.List()) != 1 {
 		t.Fatal("unexpected write")
+	}
+}
+
+func TestPruneLegacy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db.json")
+	s, _ := Open(path)
+	now := time.Now()
+	for _, i := range []Item{{ID: "legacy", Archived: true, TakenAt: now, Hours: 120}, {ID: "expired", TakenAt: now.Add(-time.Hour), Hours: 1}, {ID: "active", TakenAt: now, Hours: 1}} {
+		if e := s.Create(i); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if n, e := s.Prune(now); n != 2 || e != nil {
+		t.Fatal(n, e)
+	}
+	s, e := Open(path)
+	if e != nil || len(s.List()) != 1 || s.List()[0].ID != "active" {
+		t.Fatal(e)
 	}
 }

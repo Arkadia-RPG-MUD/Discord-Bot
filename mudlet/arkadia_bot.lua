@@ -33,8 +33,10 @@ function ArkadiaBot.command(module, command, raw)
   elseif command == "check" then
     ArkadiaBot.request(module,command,{name=raw or ""})
   elseif command == "list" then
-    ArkadiaBot.request(module,command,{status=parts[1] ~= "" and parts[1] or "active",kind=parts[2] or ""})
-  elseif command == "show" or command == "archive" then
+    local kind = parts[1] or ""
+    if kind == "active" or kind == "all" then kind = parts[2] or "" end
+    ArkadiaBot.request(module,command,{kind=kind})
+  elseif command == "show" or command == "delete" then
     ArkadiaBot.request(module,command,{id=parts[1]})
   elseif command == "edit" then
     local p={id=parts[1]}
@@ -47,18 +49,36 @@ function ArkadiaBot.command(module, command, raw)
 end
 
 local function showItem(item)
-  echo(string.format("\n[bot] %s | %s | %s | wygasa: %s | ID: %s\n",item.kind,item.name,item.status,item.expires_at,item.id))
+  echo(string.format("\n[bot] %s | %s | %s | wygasa: %s | ID: %s\n",item.kind,item.name,item.status,item.expires_local or item.expires_at,item.id))
   echo("  Gildia: " .. item.owner .. " | sojusznicy: " .. table.concat(item.allies or {}, ", ") .. " | " .. (item.location or "") .. "\n")
+end
+local function utf8len(s)
+  local _, n = s:gsub("[^\128-\191]", "")
+  return n
+end
+local function pad(s, n) return s .. string.rep(" ", math.max(0, n-utf8len(s))) end
+local function showList(items)
+  local width = 38
+  for _,item in ipairs(items) do width = math.max(width, utf8len(item.name)) end
+  local fmt = "%-3s | %s | %10s | %-16s | %s\n"
+  echo("\n" .. string.format(fmt, "M/K", pad("PRZEDMIOT", width), "POZOST. h", "WYGASA", "ID"))
+  echo(string.rep("-", 3+width+10+16+16+12) .. "\n")
+  for _,item in ipairs(items) do
+    echo(string.format(fmt, item.kind == "magic" and "M" or "K", pad(item.name, width),
+      string.format("%.1f", item.remaining_hours or 0), item.expires_local or item.expires_at, item.id))
+  end
 end
 function ArkadiaBot.onDone(event, url, response)
   if url ~= ArkadiaBot.url then return end
   local ok, data = pcall(yajl.to_value, response)
+  if ok and type(data) == "string" then echo("\n[bot] " .. data .. "\n"); return end
   if not ok or type(data) ~= "table" then echo("\n[bot] Nieprawidłowa odpowiedź API.\n"); return end
   if data.error then echo("\n[bot] Błąd: " .. data.error .. "\n")
   elseif data.id then showItem(data)
   elseif #data == 0 then echo("\n[bot] Brak rekordów.\n")
+  elseif data[1].id then showList(data)
   else for _,item in ipairs(data) do
-    if item.id then showItem(item) else echo("\n[bot] " .. item.kind .. " | " .. item.name .. " | " .. (item.region or "") .. " | " .. (item.description or "") .. "\n") end
+    if not item.id then echo("\n[bot] " .. item.kind .. " | " .. item.name .. " | " .. (item.region or "") .. " | " .. (item.description or "") .. "\n") end
   end end
 end
 function ArkadiaBot.onError(event, message, url)

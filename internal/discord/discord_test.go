@@ -80,3 +80,57 @@ func TestCatalogAutocomplete(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestListEditingAndPagination(t *testing.T) {
+	r := core.New()
+	s, _ := timer.Open(filepath.Join(t.TempDir(), "db.json"))
+	now := time.Date(2026, 12, 12, 14, 35, 0, 0, time.UTC)
+	r.Register(&timer.Service{Store: s, Config: timer.Config{Guild: "WKS", KeyHours: 120, MagicHours: 120, Zone: time.UTC}, Now: func() time.Time { return now }})
+	h := Handler{Router: r, Guild: "g", Roles: map[string]bool{"r": true}, Zone: time.UTC}
+	for n := 0; n < 12; n++ {
+		_, e := r.Execute(context.Background(), core.Request{Module: "timer", Command: "add", Params: map[string]string{"name": "Key " + strconv.Itoa(n), "kind": "key", "hours": strconv.Itoa(n + 1)}})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	send := func(typ int, data M) M {
+		t.Helper()
+		b, _ := json.Marshal(M{"type": typ, "guild_id": "g", "member": M{"roles": []string{"r"}, "user": M{"id": "u"}}, "data": data})
+		var i Interaction
+		_ = json.Unmarshal(b, &i)
+		return h.handle(context.Background(), i)
+	}
+	out := h.list(context.Background(), "", 0, false)
+	d := out["data"].(M)
+	text := d["content"].(string)
+	if !strings.Contains(text, "1/2") || strings.Index(text, "Key 0") > strings.Index(text, "Key 1") || len(text) > 2000 {
+		t.Fatal(text)
+	}
+	rows := d["components"].([]M)
+	opts := rows[0]["components"].([]M)[0]["options"].([]M)
+	if len(opts) != 10 {
+		t.Fatal(opts)
+	}
+	val := opts[0]["value"].(string)
+	id := strings.Split(val, ":")[0]
+	modal := send(3, M{"custom_id": "timer:pick:all:0", "values": []string{val}})
+	if modal["type"] != 9 {
+		t.Fatal(modal)
+	}
+	save := send(5, M{"custom_id": modal["data"].(M)["custom_id"], "components": []M{{"type": 18, "component": M{"custom_id": "hours", "value": "100"}}}})
+	if save["type"] != 7 || strings.Contains(save["data"].(M)["content"].(string), id) {
+		t.Fatal(save)
+	}
+	next := send(3, M{"custom_id": "timer:nav:all:1:2"})
+	if next["type"] != 7 || !strings.Contains(next["data"].(M)["content"].(string), id) {
+		t.Fatal(next)
+	}
+	stale := send(3, M{"custom_id": "timer:pick:all:0", "values": []string{val}})
+	if stale["type"] != 4 {
+		t.Fatal(stale)
+	}
+	del := send(3, M{"custom_id": "timer:delete:" + id + ":2"})
+	if del["type"] != 7 || len(s.List()) != 11 {
+		t.Fatal(del)
+	}
+}

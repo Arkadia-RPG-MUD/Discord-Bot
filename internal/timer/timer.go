@@ -44,11 +44,19 @@ func (i Item) Status(now time.Time) string {
 
 type View struct {
 	Item
-	ExpiresAt time.Time `json:"expires_at"`
-	Status    string    `json:"status"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Status         string    `json:"status"`
+	RemainingHours float64   `json:"remaining_hours"`
+	ExpiresLocal   string    `json:"expires_local"`
 }
 
-func view(i Item, now time.Time) View { return View{i, i.Expires(), i.Status(now)} }
+func (s *Service) view(i Item, now time.Time) View {
+	zone := s.Config.Zone
+	if zone == nil {
+		zone = time.UTC
+	}
+	return View{Item: i, ExpiresAt: i.Expires(), Status: i.Status(now), RemainingHours: max(0, i.Expires().Sub(now).Hours()), ExpiresLocal: i.Expires().In(zone).Format("2006-01-02 15:04")}
+}
 
 // Store is intentionally replaceable, e.g. by SQLite/PostgreSQL.
 type Store interface {
@@ -56,6 +64,8 @@ type Store interface {
 	Get(string) (Item, error)
 	Create(Item) error
 	Update(string, func(Item) (Item, error)) (Item, error)
+	Delete(string, func(Item) error) error
+	Prune(time.Time) (int, error)
 }
 type Config struct {
 	Guild                string
@@ -83,17 +93,15 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 
 	case "list":
 		out := []View{}
-		filter := p["status"]
-		if filter == "" {
-			filter = "active"
+		if p["status"] != "" && p["status"] != "active" && p["status"] != "all" {
+			return nil, errors.New("rejestr zawiera tylko aktywne przedmioty")
 		}
-		if filter != "all" && filter != "active" && filter != "expired" && filter != "archived" {
-			return nil, errors.New("nieznany status")
+		if p["kind"] != "" && p["kind"] != "key" && p["kind"] != "magic" {
+			return nil, errors.New("nieznany typ")
 		}
 		for _, i := range s.Store.List() {
-			v := view(i, now)
-			if (filter == "all" || v.Status == filter) && (p["kind"] == "" || p["kind"] == i.Kind) {
-				out = append(out, v)
+			if i.Status(now) == "active" && (p["kind"] == "" || p["kind"] == i.Kind) {
+				out = append(out, s.view(i, now))
 			}
 		}
 		sort.Slice(out, func(a, b int) bool {
@@ -108,7 +116,10 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return view(i, now), nil
+		if i.Status(now) != "active" {
+			return nil, errors.New("przedmiotu już nie ma w rejestrze")
+		}
+		return s.view(i, now), nil
 	case "add":
 		if s.Catalog != nil {
 			if raw := p["raw"]; raw != "" {
@@ -158,21 +169,28 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		if e := s.Store.Create(i); e != nil {
 			return nil, e
 		}
-		return view(i, now), nil
-	case "edit", "archive":
+		return s.view(i, now), nil
+	case "delete":
+		e := s.Store.Delete(p["id"], func(i Item) error {
+			if v := p["version"]; v != "" && v != strconv.Itoa(i.Version) {
+				return errors.New("rekord zmieniony; otwórz go ponownie")
+			}
+			return nil
+		})
+		if e != nil {
+			return nil, e
+		}
+		return "Usunięto przedmiot.", nil
+	case "edit":
 		i, e := s.Store.Update(p["id"], func(i Item) (Item, error) {
-			if i.Archived {
-				return i, errors.New("przedmiot zarchiwizowany")
+			if i.Status(now) != "active" {
+				return i, errors.New("przedmiotu już nie ma w rejestrze")
 			}
 			if v := p["version"]; v != "" && v != strconv.Itoa(i.Version) {
 				return i, errors.New("rekord zmieniony; otwórz go ponownie")
 			}
-			if r.Command == "archive" {
-				i.Archived = true
-			} else {
-				if e := s.apply(&i, p, now); e != nil {
-					return i, e
-				}
+			if e := s.apply(&i, p, now); e != nil {
+				return i, e
 			}
 			i.Version++
 			i.UpdatedAt = now
@@ -182,7 +200,7 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return view(i, now), nil
+		return s.view(i, now), nil
 	default:
 		return nil, errors.New("nieznana komenda timer")
 	}
@@ -248,6 +266,9 @@ func (s *Service) apply(i *Item, p map[string]string, now time.Time) error {
 			seen[k] = true
 			i.Allies = append(i.Allies, a)
 		}
+	}
+	if !now.Before(i.Expires()) {
+		return errors.New("data wygaśnięcia musi być w przyszłości; użyj delete, aby usunąć przedmiot")
 	}
 	if i.Allies == nil {
 		i.Allies = []string{}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // FileStore persists an atomic JSON snapshot. One process per file.
@@ -112,4 +113,48 @@ func (s *FileStore) save() error {
 		_ = d.Close()
 	}
 	return nil
+}
+
+// Delete removes a record atomically, with optional version validation under lock.
+func (s *FileStore) Delete(id string, validate func(Item) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok := s.items[id]
+	if !ok {
+		return errors.New("nie znaleziono przedmiotu")
+	}
+	if validate != nil {
+		if e := validate(clone(old)); e != nil {
+			return e
+		}
+	}
+	delete(s.items, id)
+	if e := s.save(); e != nil {
+		s.items[id] = old
+		return e
+	}
+	return nil
+}
+
+// Prune permanently removes expired and legacy archived records in one atomic write.
+func (s *FileStore) Prune(now time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := map[string]Item{}
+	for id, i := range s.items {
+		if i.Status(now) != "active" {
+			removed[id] = i
+			delete(s.items, id)
+		}
+	}
+	if len(removed) == 0 {
+		return 0, nil
+	}
+	if e := s.save(); e != nil {
+		for id, i := range removed {
+			s.items[id] = i
+		}
+		return 0, e
+	}
+	return len(removed), nil
 }

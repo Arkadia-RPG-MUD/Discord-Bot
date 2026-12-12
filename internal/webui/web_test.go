@@ -33,20 +33,20 @@ func TestAPIAndWeb(t *testing.T) {
 	}
 	req = httptest.NewRequest("GET", "/?edit="+store.List()[0].ID, nil)
 	req.SetBasicAuth("a", "p")
-	if w := do(req); w.Code != 200 || !strings.Contains(w.Body.String(), "Klucz testowy") || !strings.Contains(w.Body.String(), "Archiwizuj") {
+	if w := do(req); w.Code != 200 || !strings.Contains(w.Body.String(), "Klucz testowy") || !strings.Contains(w.Body.String(), "Usuń") {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	req = httptest.NewRequest("POST", "/", strings.NewReader("command=archive&id="+store.List()[0].ID))
+	req = httptest.NewRequest("POST", "/", strings.NewReader("command=delete&id="+store.List()[0].ID))
 	req.SetBasicAuth("a", "p")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if w := do(req); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	req = httptest.NewRequest("POST", "/", strings.NewReader("command=archive&id="+store.List()[0].ID))
+	req = httptest.NewRequest("POST", "/", strings.NewReader("command=delete&id="+store.List()[0].ID))
 	req.SetBasicAuth("a", "p")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://example.com")
-	if w := do(req); w.Code != 303 || !store.List()[0].Archived {
+	if w := do(req); w.Code != 303 || len(store.List()) != 0 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

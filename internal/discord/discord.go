@@ -47,6 +47,7 @@ type Interaction struct {
 		Name       string      `json:"name"`
 		Options    []Option    `json:"options"`
 		CustomID   string      `json:"custom_id"`
+		Values     []string    `json:"values"`
 		Components []Component `json:"components"`
 	} `json:"data"`
 }
@@ -113,6 +114,8 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	cmd := ""
 	module := "timer"
 	update := false
+	listPage := -1
+	listKind := ""
 	switch i.Type {
 	case 2, 4:
 		if i.Data.Name != "bot" || len(i.Data.Options) != 1 || len(i.Data.Options[0].Options) != 1 {
@@ -146,6 +149,44 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		}
 	case 3:
 		parts := strings.Split(i.Data.CustomID, ":")
+		if len(parts) == 5 && parts[0] == "timer" && parts[1] == "nav" {
+			parts = parts[:4]
+			parts[1] = "list"
+		}
+		if len(parts) == 4 && parts[0] == "timer" && (parts[1] == "list" || parts[1] == "pick") {
+			page, err := strconv.Atoi(parts[3])
+			if err != nil || page < 0 {
+				return msg("Nieznana strona")
+			}
+			kind := parts[2]
+			if kind == "all" {
+				kind = ""
+			}
+			if kind != "" && kind != "key" && kind != "magic" {
+				return msg("Nieznany typ")
+			}
+			if parts[1] == "list" {
+				return h.list(ctx, kind, page, true)
+			}
+			if len(i.Data.Values) != 1 {
+				return msg("Wybierz przedmiot")
+			}
+			id, version, ok := strings.Cut(i.Data.Values[0], ":")
+			if !ok {
+				return msg("Nieznany przedmiot")
+			}
+			v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: "show", Params: map[string]string{"id": id}})
+			if e != nil {
+				return msg(e.Error())
+			}
+			item := v.(timer.View)
+			if strconv.Itoa(item.Version) != version {
+				return msg("Rekord zmieniony; odśwież listę")
+			}
+			m := h.modal(item)
+			m["data"].(M)["custom_id"] = fmt.Sprintf("timer:save-list:%s:%d:%s:%d", id, item.Version, parts[2], page)
+			return m
+		}
 		if len(parts) != 4 || parts[0] != "timer" {
 			return msg("Nieznana akcja")
 		}
@@ -157,12 +198,12 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 				return msg(e.Error())
 			}
 			item := v.(timer.View)
-			if item.Archived {
-				return msg("Przedmiot zarchiwizowany")
+			if strconv.Itoa(item.Version) != p["version"] {
+				return msg("Rekord zmieniony; odśwież kartę")
 			}
 			return h.modal(item)
 		}
-		if parts[1] != "archive" && parts[1] != "refresh" {
+		if parts[1] != "delete" && parts[1] != "refresh" {
 			return msg("Nieznana akcja")
 		}
 		cmd = parts[1]
@@ -172,7 +213,10 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		update = true
 	case 5:
 		parts := strings.Split(i.Data.CustomID, ":")
-		if len(parts) != 4 || parts[0] != "timer" || parts[1] != "save" {
+		if (len(parts) != 4 || parts[1] != "save") && (len(parts) != 6 || parts[1] != "save-list") {
+			return msg("Nieznany formularz")
+		}
+		if parts[0] != "timer" {
 			return msg("Nieznany formularz")
 		}
 		p["id"] = parts[2]
@@ -185,6 +229,17 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 				p[c.Component.CustomID] = c.Component.Value
 			}
 		}
+		if len(parts) == 6 {
+			var err error
+			listPage, err = strconv.Atoi(parts[5])
+			if err != nil || listPage < 0 {
+				return msg("Nieznana strona")
+			}
+			listKind = parts[4]
+			if listKind == "all" {
+				listKind = ""
+			}
+		}
 		cmd = "edit"
 		update = true
 	default:
@@ -193,6 +248,9 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: cmd, Params: p, Actor: "discord/" + i.Member.User.ID})
 	if e != nil {
 		return msg(e.Error())
+	}
+	if listPage >= 0 {
+		return h.list(ctx, listKind, listPage, true)
 	}
 	switch x := v.(type) {
 	case timer.View:
@@ -212,19 +270,12 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		}
 		return msg(b.String())
 	case []timer.View:
-		if len(x) == 0 {
-			return msg("Brak przedmiotów.")
+		return h.listData(x, p["kind"], 0, false)
+	case string:
+		if update {
+			return M{"type": 7, "data": M{"content": x, "embeds": []M{}, "components": []M{}, "allowed_mentions": M{"parse": []string{}}}}
 		}
-		var b strings.Builder
-		for _, v := range x {
-			line := fmt.Sprintf("`%s` · %s · <t:%d:R> · %s\n", v.ID, escape(v.Name), v.ExpiresAt.Unix(), v.Status)
-			if utf8.RuneCountInString(b.String()+line) > 1750 {
-				b.WriteString("… więcej w WWW; użyj /bot timer show id:…")
-				break
-			}
-			b.WriteString(line)
-		}
-		return msg(b.String())
+		return msg(x)
 	default:
 		return msg("OK")
 	}
@@ -246,13 +297,13 @@ func (h Handler) card(v timer.View, update, public bool) M {
 		color = 0xc94a52
 	}
 	desc := fmt.Sprintf("%s\n📍 %s\nWyjęto: <t:%d:F>\n⏰ Wygasa: <t:%d:F> (<t:%d:R>)\nWażność: %d h · %s", escape(scope), escape(v.Location), v.TakenAt.Unix(), v.ExpiresAt.Unix(), v.ExpiresAt.Unix(), v.Hours, v.Status)
-	data := M{"embeds": []M{{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{}}
-	if !v.Archived {
+	data := M{"content": "", "embeds": []M{{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{}}
+	if v.Status == "active" {
 		buttons := []M{}
 		for _, b := range []struct {
 			cmd, label string
 			style      int
-		}{{"edit", "Edytuj", 1}, {"refresh", "Odśwież", 2}, {"archive", "Archiwizuj", 4}} {
+		}{{"edit", "Edytuj", 1}, {"refresh", "Odśwież", 2}, {"delete", "Usuń", 4}} {
 			buttons = append(buttons, M{"type": 2, "style": b.style, "label": b.label, "custom_id": fmt.Sprintf("timer:%s:%s:%d", b.cmd, v.ID, v.Version)})
 		}
 		data["components"] = []M{{"type": 1, "components": buttons}}
@@ -301,7 +352,7 @@ func nameOption() M {
 }
 func Command() M {
 	id := option("id", "ID przedmiotu", true, 3)
-	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("status", "Filtr", false, 3, "active", "expired", "archived", "all"), option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("archive", "Archiwizuj przedmiot", id)}}}}
+	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot bez archiwum", id)}}}}
 }
 
 // Register uses POST upsert for /bot; it does not overwrite unrelated commands.

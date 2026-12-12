@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.2
+# Arkadia Bot — framework gildii v0.3
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
+
+## Aktualizacja z v0.2
+
+1. Zatrzymaj usługę i wykonaj kopię rzeczywistego DATA_FILE. Pierwsze uruchomienie v0.3 trwale usuwa stare rekordy wygasłe i archiwalne; aktywne wpisy zachowują ID, daty i metadane. Nie nadpisuj `.env`, katalogu danych ani importu magii.
+2. Zbuduj `make build`, zainstaluj nową binarkę w dotychczasowej lokalizacji i uruchom usługę.
+3. Ponownie wykonaj `./arkadiabot register-discord` z dotychczasowymi zmiennymi środowiska Discorda.
+4. Zaktualizuj skrypt Mudleta, zachowując istniejący URL i API_TOKEN. Alias nie zmienia się.
+
+Listy są migawkami: odśwież, aby zobaczyć upływ czasu i zmiany w innych klientach. Stare wiadomości Discorda nie są automatycznie usuwane ani edytowane. Usunięcie w rejestrze nie usuwa przedmiotu w grze. Kopie zapasowe mogą zawierać historyczne dane.
 
 ## Architektura
 
@@ -24,7 +33,7 @@ Nowy moduł implementuje `core.Module` (`Name`, `Execute`) i jest rejestrowany w
 ## Reguły timera
 
 - Klucz i magia są osobnymi typami (`key`, `magic`). Domyślnie oba mają 120 godzin od momentu wyjęcia, czyli 5 * 24 godzin rzeczywistych, także przy zmianie czasu letniego. Czas nie biegnie według czasu gry.
-- `expires_at = taken_at + hours`. Status obliczany przy odczycie, bez crona. Wygaśnięcie nie usuwa rekordu. Archiwizacja jest ręczna.
+- `expires_at = taken_at + hours`. Lista zawiera tylko aktywne rekordy, sortowane rosnąco po `expires_at` (remisy po ID). Wygasłe i wcześniej zarchiwizowane rekordy są trwale usuwane przy starcie i co minutę. Ręczne `delete` usuwa natychmiast. `remaining_hours` to pozostały rzeczywisty czas w godzinach, `expires_local` to data w APP_TZ; `hours` pozostaje nominalną ważnością. Dodanie lub edycja z datą wygaśnięcia w przeszłości jest odrzucane.
 - Jeśli data nie jest podana przy dodaniu, serwer przyjmuje bieżący czas. Format daty: RFC3339 (preferowany, dokładny offset) lub `2026-12-11 14:30` w `APP_TZ`. Daty w pliku zapisujemy w UTC. W niejednoznacznej godzinie zmiany czasu użyj RFC3339.
 - Domyślne czasy konfiguruje `KEY_HOURS` i `MAGIC_HOURS`; wyjątki dla nazw magii w `MAGIC_OVERRIDES_JSON`, np. `{"przykładowy amulet":192}`. To wyłącznie przykładowa wartość, nie ustalenie mechaniki gry. Przy dodaniu ręczne `hours` ma pierwszeństwo. Zmiana konfiguracji nie zmienia wcześniejszych wpisów.
 - Gildia właściciela to `APP_GUILD`. Brak sojuszników oznacza własny przedmiot; dowolna lista (do 15) oznacza wspólny. Powtórzenia i nazwa własnej gildii są usuwane z listy. Gildie są na razie tekstem, nie osobnymi kontami ani ACL.
@@ -76,14 +85,16 @@ Użyj dedykowanej aplikacji; rejestracja aktualizuje istniejącą komendę `/bot
 |---|---|
 | `/bot timer add` | `name` (autocomplete), opcjonalnie `allies`, `taken_at` |
 | `/bot timer check` | `name` (fragment nazwy) |
-| `/bot timer list` | `status` (domyślnie active), opcjonalnie `kind` |
+| `/bot timer list` | opcjonalnie `kind` (`key` lub `magic`) |
 | `/bot timer show` | `id` |
 | `/bot timer edit` | `id`, opcjonalnie `taken_at`, `hours`, `allies`, `location` |
-| `/bot timer archive` | `id` |
+| `/bot timer delete` | `id` |
 
-Przykład: `/bot timer add name:azurowy kościstobiały amulet allies:AL, OS`. Wpisujesz wartości do odpowiednich pól Discorda. Przyciski **Edytuj**, **Odśwież**, **Archiwizuj** dostępne na karcie. W formularzu możesz też zmienić nazwę (na znaną w katalogu tego samego typu) i usunąć sojuszników przez wyczyszczenie pola. Przyciski modyfikują tylko rejestr, nie wysyłają komend do gry.
+Lista Discorda ma po 10 pozycji na stronie, wybór rekordu do edycji z menu, przyciski nawigacji i odświeżania. Po zapisie formularza lista jest ponownie sortowana i aktualizowana. Długie nazwy są skracane w tabeli, a formularz zawiera pełną nazwę. Usuwanie przez `/bot timer delete id:…` lub przycisk na karcie `show`.
 
-Domyślnie odpowiedzi są prywatne (ephemeral). Aby wyświetlać karty publicznie, ustaw `DISCORD_PUBLIC_CARDS=true` i `DISCORD_CHANNEL_ID` na **prywatny kanał gildii**, z właściwymi uprawnieniami widoczności. Lista i błędy pozostają prywatne. Ustawienie kanału ogranicza również wywołania. Dostęp do każdej akcji wymaga jednej z `DISCORD_ROLE_IDS` i zgodnego ID serwera. Publiczne karty mogą być widoczne dla wszystkich osób z dostępem do kanału, niezależnie od roli bota. Wszyscy uprawnieni użytkownicy widzą cały rejestr i mogą go edytować. Karty nie synchronizują się automatycznie z innymi kartami ani zmianami z WWW/Mudleta: przycisk Odśwież pobiera bieżące dane, a względna data Discorda aktualizuje się w kliencie. Brak automatycznej publikacji po dodaniu z Mudleta w v0.2.
+Przykład: `/bot timer add name:azurowy kościstobiały amulet allies:AL, OS`. Wpisujesz wartości do odpowiednich pól Discorda. Przyciski **Edytuj**, **Odśwież**, **Usuń** dostępne na karcie. W formularzu możesz też zmienić nazwę (na znaną w katalogu tego samego typu) i usunąć sojuszników przez wyczyszczenie pola. Przyciski modyfikują tylko rejestr, nie wysyłają komend do gry.
+
+Domyślnie odpowiedzi są prywatne (ephemeral). Aby wyświetlać karty publicznie, ustaw `DISCORD_PUBLIC_CARDS=true` i `DISCORD_CHANNEL_ID` na **prywatny kanał gildii**, z właściwymi uprawnieniami widoczności. Lista i błędy pozostają prywatne. Ustawienie kanału ogranicza również wywołania. Dostęp do każdej akcji wymaga jednej z `DISCORD_ROLE_IDS` i zgodnego ID serwera. Publiczne karty mogą być widoczne dla wszystkich osób z dostępem do kanału, niezależnie od roli bota. Wszyscy uprawnieni użytkownicy widzą cały rejestr i mogą go edytować. Karty nie synchronizują się automatycznie z innymi kartami ani zmianami z WWW/Mudleta: przycisk Odśwież pobiera bieżące dane, a względna data Discorda aktualizuje się w kliencie. Brak automatycznej publikacji po dodaniu z Mudleta w v0.3.
 
 ## 3. Mudlet
 
@@ -105,11 +116,11 @@ Przykłady (dodawanie bez separatorów; przy edit nadal używamy `|`):
 /bot timer add KLUCZ zloty klucz AL,OS 2026-12-08 21:22
 /bot timer add MAGIA azurowy koscistobialy amulet AL,OS
 /bot timer check klucz
-/bot timer list active
-/bot timer list all | magic
+/bot timer list
+/bot timer list magic
 /bot timer show ID
 /bot timer edit ID | 2026-12-08 21:22 | 120
-/bot timer archive ID
+/bot timer delete ID
 ```
 
 Przy `add`: opcjonalny typ KLUCZ/MAGIA, pełna nazwa, opcjonalne skróty gildii WIELKIMI LITERAMI po przecinku, opcjonalna data. Brak daty = czas serwera; sama data = 00:00 w APP_TZ. Jeśli brak gildii lub podano wyłącznie APP_GUILD, przedmiot jest własny. Godziny i lokalizację można zmienić przez edit. Przy `edit`: ID | data | godziny | sojusznicy | lokalizacja; brak końcowego pola zachowuje wartość, podane puste pole sojuszników/lokalizacji usuwa ją. Użyj prawdziwego ID z listy.
@@ -122,7 +133,7 @@ Nie dostarczamy automatycznych triggerów gry, bo nie znamy rzeczywistych komuni
 
 ## 4. REST API
 
-`POST /api/v1/command`, JSON, `Authorization: Bearer API_TOKEN`. Wszystkie wartości `params` są łańcuchami tekstowymi. Odpowiedź to obiekt lub tablica. Błędy mają klucz `error` i status HTTP 400; uwierzytelnienie 401.
+`POST /api/v1/command`, JSON, `Authorization: Bearer API_TOKEN`. Wszystkie wartości `params` są łańcuchami tekstowymi. Odpowiedź to obiekt, tablica lub tekst potwierdzenia usunięcia. Błędy mają klucz `error` i status HTTP 400; uwierzytelnienie 401.
 
 ```sh
 curl -sS http://127.0.0.1:8080/api/v1/command \
@@ -130,10 +141,10 @@ curl -sS http://127.0.0.1:8080/api/v1/command \
   -d '{"module":"timer","command":"add","params":{"name":"zloty klucz","allies":"AL, OS"}}'
 curl -sS http://127.0.0.1:8080/api/v1/command \
   -H "Authorization: Bearer $API_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"module":"timer","command":"list","params":{"status":"all"}}'
+  -d '{"module":"timer","command":"list","params":{"kind":""}}'
 ```
 
-W `edit` parametry niewysłane zachowują poprzednią wartość. Opcjonalny `version` zapobiega nadpisaniu zmian. W `show` i `archive` wymagane ID. Nie umieszczaj tokenu w URL.
+W `edit` parametry niewysłane zachowują poprzednią wartość. Opcjonalny `version` zapobiega nadpisaniu zmian. W `show` i `delete` wymagane ID. Nie umieszczaj tokenu w URL.
 
 ## 5. Wdrożenie Ubuntu / systemd
 

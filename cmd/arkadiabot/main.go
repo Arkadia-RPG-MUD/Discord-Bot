@@ -55,6 +55,11 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	if n, e := store.Prune(time.Now()); e != nil {
+		log.Fatal(e)
+	} else if n > 0 {
+		log.Printf("Usunięto %d nieaktywnych rekordów", n)
+	}
 	over := map[string]int{}
 	if raw := os.Getenv("MAGIC_OVERRIDES_JSON"); raw != "" {
 		var input map[string]int
@@ -104,6 +109,20 @@ func main() {
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, e := store.Prune(time.Now()); e != nil {
+					log.Printf("timer prune: %v", e)
+				}
+			}
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)

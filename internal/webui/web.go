@@ -105,11 +105,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	status := r.URL.Query().Get("status")
-	if status == "" {
-		status = "all"
-	}
-	v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "list", Params: map[string]string{"status": status}})
+	v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "list"})
 	if e != nil {
 		http.Error(w, e.Error(), 400)
 		return
@@ -124,18 +120,11 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 			errText = e.Error()
 		}
 	}
-	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }, "kind": func(s string) string {
-		if s == "key" {
-			return "Klucz"
-		}
-		return "Magia"
-	}, "status": func(s string) string {
-		return map[string]string{"active": "Aktywny", "expired": "Wygasł", "archived": "Archiwum"}[s]
-	}}).Parse(page))
+	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }}).Parse(page))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = t.Execute(w, struct {
-		Guild, Error, Filter string
-		Items                []timer.View
-		Edit                 *timer.View
-	}{h.Guild, errText, status, v.([]timer.View), edit})
+		Guild, Error string
+		Items        []timer.View
+		Edit         *timer.View
+	}{h.Guild, errText, v.([]timer.View), edit})
 }

@@ -57,7 +57,7 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	if kind == "archive" {
 		title = "Archiwum"
 	}
-	fmt.Fprintf(&b, "**%s | %d przedmiotów | %d/%d**\nM/K · PRZEDMIOT · POZOST. h · WYGASA · WSPÓLNY · LOK. WYJĘCIA · ID\n", title, len(items), page+1, pages)
+	fmt.Fprintf(&b, "**%s · %d przedmiotów · %d/%d**\nNajbliższe wygaśnięcie na górze · czas serwera\n", title, len(items), page+1, pages)
 	opts := []M{}
 	for _, v := range items[page*pageSize : min(len(items), (page+1)*pageSize)] {
 		k := "K"
@@ -72,7 +72,14 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 		if loc == "" {
 			loc = "—"
 		}
-		fmt.Fprintf(&b, "%s | %s | **%.1f h** | %s | %s | %s | `%s`\n", k, link(short(v.Name, 100), v.MapURL), v.RemainingHours, v.ExpiresLocal, md(short(shared, 80)), md(short(loc, 110)), v.ID)
+		symbol := "🔑 K"
+		if k == "M" {
+			symbol = "🔮 M"
+		}
+		fmt.Fprintf(&b, "\n**%s · %s**\n", symbol, link(short(v.Name, 100), v.MapURL))
+		fmt.Fprintf(&b, "**%.1f h** · Wygasa: %s\n", v.RemainingHours, v.ExpiresLocal)
+		fmt.Fprintf(&b, "Wspólny: %s · Wyjęcie: %s\n", md(short(shared, 80)), md(short(loc, 110)))
+		fmt.Fprintf(&b, "ID: `%s`\n", v.ID)
 		if kind == "archive" {
 			fmt.Fprintf(&b, "↳ %s\n", v.Status)
 		}

@@ -2,14 +2,18 @@
 package catalog
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode/utf8"
 )
 
 //go:embed keys.json
@@ -25,6 +29,8 @@ type Entry struct {
 	Types          []string `json:"types,omitempty"`
 }
 type Catalog struct {
+	mu          sync.RWMutex
+	keyPath     string
 	Entries     []Entry
 	MagicLoaded bool
 }
@@ -67,6 +73,8 @@ func Load(path string) (*Catalog, error) {
 	return c, nil
 }
 func (c *Catalog) Search(q, kind string, limit int) []Entry {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	out := []Entry{}
 	q = Normalize(q)
 	for _, e := range c.Entries {
@@ -80,6 +88,8 @@ func (c *Catalog) Search(q, kind string, limit int) []Entry {
 	return out
 }
 func (c *Catalog) Resolve(name, kind string) (Entry, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	var found []Entry
 	for _, e := range c.Entries {
 		if (kind == "" || kind == e.Kind) && Normalize(e.Name) == Normalize(name) {
@@ -158,6 +168,8 @@ func (e Entry) MapURL() string {
 
 // LoadKeys overrides the embedded key catalog with a complete editable file.
 func (c *Catalog) LoadKeys(path string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -183,6 +195,101 @@ func (c *Catalog) LoadKeys(path string) error {
 		}
 	}
 	c.Entries = entries
+	c.keyPath = path
 	sort.Slice(c.Entries, func(i, j int) bool { return c.Entries[i].Name < c.Entries[j].Name })
+	return nil
+}
+
+// OpenKeys creates a persistent copy of the bundled keys if the default file does not exist.
+func (c *Catalog) OpenKeys(path string) error {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return err
+		}
+		if err = writeKeys(path, keys); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return c.LoadKeys(path)
+}
+
+// Revision is an optimistic lock for the web editor.
+func (e Entry) Revision() string {
+	b, _ := json.Marshal(e)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func writeKeys(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".keys-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// UpdateKey is deliberately not exposed through the command router. Names are stable identities.
+func (c *Catalog) UpdateKey(name, revision string, fields Entry) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.keyPath == "" {
+		return fmt.Errorf("brak zapisywalnego katalogu kluczy")
+	}
+	fields.LocationID = strings.TrimSpace(fields.LocationID)
+	if fields.LocationID != "" {
+		n, err := strconv.ParseUint(fields.LocationID, 10, 64)
+		if err != nil || n == 0 {
+			return fmt.Errorf("ID lokacji musi być dodatnią liczbą całkowitą")
+		}
+		fields.LocationID = strconv.FormatUint(n, 10)
+	}
+	for _, s := range []string{fields.Region, fields.Description, fields.UseDescription} {
+		if !utf8.ValidString(s) || utf8.RuneCountInString(s) > 500 {
+			return fmt.Errorf("pole tekstowe: maksymalnie 500 znaków")
+		}
+	}
+	entries := append([]Entry(nil), c.Entries...)
+	found := false
+	for i, e := range entries {
+		if e.Kind != "key" || Normalize(e.Name) != Normalize(name) {
+			continue
+		}
+		if revision == "" || revision != e.Revision() {
+			return fmt.Errorf("katalog zmienił się; otwórz formularz ponownie")
+		}
+		e.LocationID, e.Region, e.Description, e.UseDescription = fields.LocationID, strings.TrimSpace(fields.Region), strings.TrimSpace(fields.Description), strings.TrimSpace(fields.UseDescription)
+		entries[i] = e
+		found = true
+		break
+	}
+	if !found {
+		return fmt.Errorf("nieznany klucz")
+	}
+	onlyKeys := []Entry{}
+	for _, e := range entries {
+		if e.Kind == "key" {
+			onlyKeys = append(onlyKeys, e)
+		}
+	}
+	b, err := json.MarshalIndent(onlyKeys, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = writeKeys(c.keyPath, append(b, '\n')); err != nil {
+		return fmt.Errorf("nie zapisano katalogu: %w", err)
+	}
+	c.Entries = entries
 	return nil
 }

@@ -62,3 +62,22 @@ func TestEditableKeyCatalog(t *testing.T) {
 		t.Fatal("accepted invalid ID")
 	}
 }
+
+func TestUpdateKeyWriteFailure(t *testing.T) {
+	c, _ := Load("")
+	p := filepath.Join(t.TempDir(), "sub", "keys.json")
+	if err := c.OpenKeys(p); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := c.Resolve("zloty klucz", "key")
+	if err := os.RemoveAll(filepath.Dir(p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateKey(e.Name, e.Revision(), Entry{LocationID: "10"}); err == nil {
+		t.Fatal("write should fail")
+	}
+	got, _ := c.Resolve(e.Name, "key")
+	if got.LocationID != e.LocationID {
+		t.Fatal("memory changed despite failed write")
+	}
+}

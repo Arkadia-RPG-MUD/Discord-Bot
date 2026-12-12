@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -91,12 +92,14 @@ func main() {
 		if err := cat.LoadKeys(path); err != nil {
 			log.Fatal(err)
 		}
+	} else if err := cat.OpenKeys(filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "keys.json")); err != nil {
+		log.Fatal(err)
 	}
 	router := core.New()
 	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
 	var board *discord.Board
 	mux := http.NewServeMux()
-	webui.Handler{Router: router, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
+	webui.Handler{Router: router, Catalog: cat, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	if pk := os.Getenv("DISCORD_PUBLIC_KEY"); pk != "" {
 		key, e := hex.DecodeString(pk)

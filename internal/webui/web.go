@@ -19,6 +19,7 @@ var page string
 
 type Handler struct {
 	Router                       *core.Router
+	Catalog                      *catalog.Catalog
 	User, Password, Token, Guild string
 	Zone                         *time.Location
 }
@@ -75,6 +76,8 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var errText string
+	var keyEdit *catalog.Entry
+	view := r.URL.Query().Get("view")
 	if r.Method == "POST" {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Sec-Fetch-Site") == "same-site" {
 			http.Error(w, "Cross-origin POST", 403)
@@ -96,12 +99,31 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 				params[k] = v[0]
 			}
 		}
-		_, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: r.PostForm.Get("command"), Params: params, Actor: "www/" + u})
-		if e == nil {
-			http.Redirect(w, r, "/", 303)
-			return
+		if r.PostForm.Get("command") == "key_update" {
+			view = "keys"
+			if h.Catalog == nil {
+				http.Error(w, "katalog niedostępny", 503)
+				return
+			}
+			fields := catalog.Entry{Name: params["name"], Kind: "key", LocationID: params["location_id"], Region: params["region"], Description: params["description"], UseDescription: params["use_description"]}
+			e := h.Catalog.UpdateKey(params["name"], params["revision"], fields)
+			if e == nil {
+				http.Redirect(w, r, "/?view=keys", 303)
+				return
+			}
+			errText = e.Error()
+			// Reopen the current saved record, rather than overwriting a newer edit.
+			if current, err := h.Catalog.Resolve(params["name"], "key"); err == nil {
+				keyEdit = &current
+			}
+		} else {
+			_, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: r.PostForm.Get("command"), Params: params, Actor: "www/" + u})
+			if e == nil {
+				http.Redirect(w, r, "/", 303)
+				return
+			}
+			errText = e.Error()
 		}
-		errText = e.Error()
 	} else if r.Method != "GET" {
 		http.Error(w, "method not allowed", 405)
 		return
@@ -116,11 +138,20 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var keys []catalog.Entry
-	if r.URL.Query().Get("view") == "keys" {
+	if view == "keys" {
 		if x, err := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "keys"}); err == nil {
 			keys = x.([]catalog.Entry)
 		} else {
 			errText = err.Error()
+		}
+	}
+	if view == "keys" && h.Catalog != nil && r.Method == "GET" {
+		if name := r.URL.Query().Get("key_edit"); name != "" {
+			if e, err := h.Catalog.Resolve(name, "key"); err == nil {
+				keyEdit = &e
+			} else {
+				errText = err.Error()
+			}
 		}
 	}
 	var edit *timer.View
@@ -141,5 +172,6 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		Edit         *timer.View
 		View         string
 		Keys         []catalog.Entry
-	}{h.Guild, errText, v.([]timer.View), edit, r.URL.Query().Get("view"), keys})
+		KeyEdit      *catalog.Entry
+	}{h.Guild, errText, v.([]timer.View), edit, view, keys, keyEdit})
 }

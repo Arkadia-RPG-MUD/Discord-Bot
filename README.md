@@ -1,38 +1,45 @@
-# Arkadia Bot — framework gildii v0.4
+# Arkadia Bot — framework gildii v0.5
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
 
-## Aktualizacja z v0.3
+## Aktualizacja z v0.4
 
-1. Zatrzymaj usługę, wykonaj kopię rzeczywistego `DATA_FILE`. Zachowaj `.env`, katalog magii i istniejące dane. v0.4 nie odzyska wpisów usuniętych przez v0.3. Aktywne rekordy zachowują ID, daty i metadane.
-2. Zbuduj `make build`, zainstaluj binarkę i przygotuj konfigurację poniżej. Uruchom usługę.
-3. Ponownie wykonaj `./arkadiabot register-discord` z właściwym środowiskiem. Podmień skrypt Mudleta, zachowując URL i API_TOKEN. Alias nie zmienia się.
+1. Zbuduj nową wersję: `go test -race ./...`, `go vet ./...`, `make build`.
+2. Zatrzymaj usługę i zachowaj kopie `DATA_FILE`, katalogu kluczy oraz `DISCORD_BOARD_STATE`. Nie usuwaj pliku stanu wiadomości.
+3. Jeśli poprzedni `KEY_CATALOG_FILE` wskazuje na `/opt/arkadiabot/config/keys.json`, przenieś **aktualny** katalog do zapisywalnego katalogu usługi (systemd ma `ProtectSystem=strict`). Przykład, tylko jeśli plik docelowy jeszcze nie istnieje:
 
-### Nowe zmienne środowiskowe
+```sh
+sudo install -d -o arkadiabot -g arkadiabot -m 700 /var/lib/arkadiabot
+sudo test -e /var/lib/arkadiabot/keys.json || sudo install -o arkadiabot -g arkadiabot -m 600 /opt/arkadiabot/config/keys.json /var/lib/arkadiabot/keys.json
+sudoedit /etc/arkadiabot.env
+```
 
 ```ini
+KEY_CATALOG_FILE=/var/lib/arkadiabot/keys.json
 ARCHIVE_DAYS=7
 DISCORD_BOARD_ENABLED=true
 DISCORD_BOARD_STATE=/var/lib/arkadiabot/discord-board.json
-KEY_CATALOG_FILE=/opt/arkadiabot/config/keys.json
 ```
 
-W istniejącym wdrożeniu systemd edytuj `/etc/arkadiabot.env`. `ARCHIVE_DAYS` domyślnie 7 (0–365; 0 wyłącza retencję). Board wymaga `DISCORD_BOT_TOKEN` również podczas normalnej pracy, `DISCORD_CHANNEL_ID`, poprawnego klucza publicznego i dostępu do kanału. Jeśli nie ustawisz `DISCORD_BOARD_ENABLED=true`, działa dotychczasowa prywatna lista. `DISCORD_PUBLIC_CARDS` jest ignorowane przy aktywnym boardzie. Zainstaluj katalog przed ustawieniem `KEY_CATALOG_FILE`:
+Zachowaj dotychczasowe wartości zmiennych i ścieżkę board state, jeśli różnią się od przykładu. Katalog nadrzędny musi być zapisywalny przez użytkownika usługi, ponieważ zapis jest atomowy (plik tymczasowy + rename). Jeżeli `KEY_CATALOG_FILE` jest już ustawiony na zapisywalną ścieżkę, pozostaw go. Jeśli zmienna nie jest ustawiona, przy pierwszym uruchomieniu tworzona jest kopia domyślnego katalogu w `keys.json` obok `DATA_FILE`; istniejący plik nie jest nadpisywany. Nie ustawiaj jawnej ścieżki do nieistniejącego pliku.
+
+4. Zainstaluj binarkę i uruchom usługę:
 
 ```sh
-sudo install -d -m 755 /opt/arkadiabot/config
-sudo install -m 644 config/keys.json /opt/arkadiabot/config/keys.json
+sudo install -m 755 arkadiabot /opt/arkadiabot/arkadiabot
+sudo systemctl start arkadiabot
+sudo journalctl -u arkadiabot -n 50 --no-pager
 ```
 
-Nie nadpisuj istniejącego uzupełnionego katalogu. Zmiany w katalogu wczytywane są po restarcie.
+Nie trzeba ponownie rejestrować komend Discord ani podmieniać skryptu Mudlet. Układ wiadomości zmieni się przy pierwszej synchronizacji po restarcie. WWW → Katalog kluczy → Edytuj. Zapis działa natychmiast we wszystkich interfejsach i przeżywa restart; nazwa/typ klucza pozostają niezmienne. Uprawnienie do edycji katalogu ma użytkownik uwierzytelniony przez WEB_USER/WEB_PASSWORD, nie posiadacz API_TOKEN ani roli Discorda. Aktualizacja katalogu nie jest komendą modułu timer. Formularz chroni przed cross-origin POST oraz nadpisaniem równoległej edycji. Nie edytuj jednocześnie pliku ręcznie i przez WWW.
 
 ### Jedna wiadomość na Discordzie
 
-Worker Go publikuje jedną wiadomość na skonfigurowanym kanale, zapisuje jej ID na dysku i edytuje ją przez Discord REST API: `PATCH /channels/{channel}/messages/{message}`. Sprawdza zmiany aktywnych rekordów co 5 sekund i przelicza pozostałe godziny co godzinę, również po restarcie. Jeśli wiadomość została usunięta (Discord 10008), odtworzy ją przy najbliższej aktualizacji. Zachowuj plik stanu razem z bazą. Utrata pliku stanu może spowodować nową wiadomość; stary rejestr trzeba wtedy usunąć ręcznie. Przy zmianie kanału usuń starą wiadomość i przenieś plik stanu przed restartem. Nie uruchamiaj dwóch instancji. Możesz przypiąć wiadomość ręcznie. Nie potrzebujesz Gateway ani uprawnień Administrator. Wymagane: View Channel, Send Messages, Embed Links, Read Message History; użytkownicy widzą tabelę zgodnie z uprawnieniami kanału. Nawigacja aktywnej tabeli dostępna dla wszystkich widzących kanał, zmiany tylko dla ról `DISCORD_ROLE_IDS`. Lista dzieli się na 5 rekordów na stronę (jedna wiadomość, wspólna strona); aktualizacja automatyczna wraca do pierwszej strony. Discord nie ma tabel Markdown z klikalnymi nazwami, dlatego w embedzie używamy wierszy rozdzielonych `|` zamiast kodu o stałej szerokości. Długie pola są skracane, szczegóły pozostają w show/edit. Polecenie list odsyła do wspólnej wiadomości, filtrowane listy i pozostałe odpowiedzi są prywatne. Usuń stare publiczne karty ręcznie.
+Worker Go publikuje jedną wiadomość na skonfigurowanym kanale, zapisuje jej ID na dysku i edytuje ją przez Discord REST API: `PATCH /channels/{channel}/messages/{message}`. Sprawdza zmiany aktywnych rekordów co 5 sekund i przelicza pozostałe godziny co godzinę, również po restarcie. Jeśli wiadomość została usunięta (Discord 10008), odtworzy ją przy najbliższej aktualizacji. Zachowuj plik stanu razem z bazą. Utrata pliku stanu może spowodować nową wiadomość; stary rejestr trzeba wtedy usunąć ręcznie. Przy zmianie kanału usuń starą wiadomość i przenieś plik stanu przed restartem. Nie uruchamiaj dwóch instancji. Możesz przypiąć wiadomość ręcznie. Nie potrzebujesz Gateway ani uprawnień Administrator. Wymagane: View Channel, Send Messages, Embed Links, Read Message History; użytkownicy widzą tabelę zgodnie z uprawnieniami kanału. Nawigacja aktywnej tabeli dostępna dla wszystkich widzących kanał, zmiany tylko dla ról `DISCORD_ROLE_IDS`. Lista dzieli się na 5 rekordów na stronę (jedna wiadomość, wspólna strona); aktualizacja automatyczna wraca do pierwszej strony. Discord nie ma tabel Markdown z klikalnymi nazwami, dlatego w embedzie każdy rekord ma czytelny blok z nazwą, czasem, danymi współdzielenia, lokalizacją i ID. Nazwy pozostają klikalne po ustawieniu ID lokacji. Długie pola są skracane, szczegóły pozostają w show/edit. Polecenie list odsyła do wspólnej wiadomości, filtrowane listy i pozostałe odpowiedzi są prywatne. Usuń stare publiczne karty ręcznie.
 
 ### Katalog kluczy i lokalizacje
 
-`config/keys.json` to edytowalna kopia 64 kluczy. `location_id` to ID miejsca UŻYCIA klucza (dodatni numer zapisany jako tekst). `use_description` opisuje przeznaczenie klucza; `description` zachowuje opis z przesłanej tabeli. `location` w timerze to tekst miejsca WYJĘCIA konkretnego przedmiotu, niezależny od katalogu. Nie znamy zweryfikowanych ID lokacji: wszystkie 64 są puste, linki pojawią się po ich uzupełnieniu. Nie wpisuj ID przykładowego ani ID miejsca zdobycia. Jedno ID miejsca użycia na klucz w tej wersji. W Mudlecie kliknięcie nazwy wywołuje `expandAlias("/idz ID")`; w WWW i Discordzie prowadzi do `https://delwing.github.io/arkadia-mapa/?loc=ID`. Katalog: `/bot timer keys` lub WWW → Katalog kluczy. Archiwum: `/bot timer archive` lub WWW → Archiwum.
+`config/keys.json` to początkowa kopia 64 kluczy. Dane robocze zapisują się w KEY_CATALOG_FILE lub w keys.json obok DATA_FILE. `location_id` to ID miejsca UŻYCIA klucza (dodatni numer zapisany jako tekst). `use_description` opisuje przeznaczenie klucza; `description` zachowuje opis z przesłanej tabeli. `location` w timerze to tekst miejsca WYJĘCIA konkretnego przedmiotu, niezależny od katalogu. Nie znamy zweryfikowanych ID lokacji: wszystkie 64 są puste, linki pojawią się po ich uzupełnieniu. Nie wpisuj ID przykładowego ani ID miejsca zdobycia. Jedno ID miejsca użycia na klucz w tej wersji. W Mudlecie kliknięcie nazwy wywołuje `expandAlias("/idz ID")`; w WWW i Discordzie prowadzi do `https://delwing.github.io/arkadia-mapa/?loc=ID`. Katalog: `/bot timer keys` lub WWW → Katalog kluczy. Archiwum: `/bot timer archive` lub WWW → Archiwum.
 
 ## Architektura
 

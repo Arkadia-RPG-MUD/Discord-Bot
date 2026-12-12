@@ -37,7 +37,10 @@ type Interaction struct {
 	Type    int    `json:"type"`
 	Guild   string `json:"guild_id"`
 	Channel string `json:"channel_id"`
-	Member  struct {
+	Message struct {
+		ID string `json:"id"`
+	} `json:"message"`
+	Member struct {
 		Roles []string `json:"roles"`
 		User  struct {
 			ID string `json:"id"`
@@ -52,6 +55,7 @@ type Interaction struct {
 	} `json:"data"`
 }
 type Handler struct {
+	Board          *Board
 	Router         *core.Router
 	PublicKey      ed25519.PublicKey
 	Guild, Channel string
@@ -104,7 +108,7 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	if i.Type == 1 {
 		return M{"type": 1}
 	}
-	if !h.authorized(i) {
+	if !h.authorized(i) && !h.boardReadOnly(i) {
 		if i.Type == 4 {
 			return M{"type": 8, "data": M{"choices": []M{}}}
 		}
@@ -149,6 +153,13 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		}
 	case 3:
 		parts := strings.Split(i.Data.CustomID, ":")
+		if len(parts) == 4 && parts[0] == "timer" && parts[1] == "keys" {
+			page, e := strconv.Atoi(parts[2])
+			if e != nil || page < 0 {
+				return msg("Nieznana strona")
+			}
+			return h.keysPage(ctx, page, true)
+		}
 		if len(parts) == 5 && parts[0] == "timer" && parts[1] == "nav" {
 			parts = parts[:4]
 			parts[1] = "list"
@@ -162,7 +173,7 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 			if kind == "all" {
 				kind = ""
 			}
-			if kind != "" && kind != "key" && kind != "magic" {
+			if kind != "" && kind != "key" && kind != "magic" && kind != "archive" {
 				return msg("Nieznany typ")
 			}
 			if parts[1] == "list" {
@@ -245,6 +256,18 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	default:
 		return msg("Nieznana interakcja")
 	}
+	if cmd == "keys" {
+		return h.keysPage(ctx, 0, false)
+	}
+	if cmd == "archive" {
+		return h.list(ctx, "archive", 0, false)
+	}
+	if cmd == "list" && h.Board != nil && p["kind"] == "" {
+		if url := h.Board.Link(); url != "" {
+			return msg("[Otwórz aktualny rejestr gildii](" + url + ")")
+		}
+		return msg("Rejestr jest inicjalizowany; sprawdź kanał i logi serwera.")
+	}
 	v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: cmd, Params: p, Actor: "discord/" + i.Member.User.ID})
 	if e != nil {
 		return msg(e.Error())
@@ -254,14 +277,14 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	}
 	switch x := v.(type) {
 	case timer.View:
-		return h.card(x, update, h.PublicCards && h.Channel != "")
+		return h.card(x, update, h.Board == nil && h.PublicCards && h.Channel != "")
 	case []catalog.Entry:
 		if len(x) == 0 {
 			return msg("Brak dopasowań w katalogu.")
 		}
 		var b strings.Builder
 		for _, entry := range x {
-			line := fmt.Sprintf("%s · %s %s\n", entry.Kind, escape(entry.Name), escape(entry.Region))
+			line := fmt.Sprintf("%s · %s %s\n", entry.Kind, link(entry.Name, entry.MapURL()), escape(entry.Region))
 			if utf8.RuneCountInString(b.String()+line) > 1750 {
 				b.WriteString("… zawęź wyszukiwanie")
 				break
@@ -297,7 +320,11 @@ func (h Handler) card(v timer.View, update, public bool) M {
 		color = 0xc94a52
 	}
 	desc := fmt.Sprintf("%s\n📍 %s\nWyjęto: <t:%d:F>\n⏰ Wygasa: <t:%d:F> (<t:%d:R>)\nWażność: %d h · %s", escape(scope), escape(v.Location), v.TakenAt.Unix(), v.ExpiresAt.Unix(), v.ExpiresAt.Unix(), v.Hours, v.Status)
-	data := M{"content": "", "embeds": []M{{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{}}
+	embed := M{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}
+	if v.MapURL != "" {
+		embed["url"] = v.MapURL
+	}
+	data := M{"content": "", "embeds": []M{embed}, "allowed_mentions": M{"parse": []string{}}, "components": []M{}}
 	if v.Status == "active" {
 		buttons := []M{}
 		for _, b := range []struct {
@@ -352,7 +379,7 @@ func nameOption() M {
 }
 func Command() M {
 	id := option("id", "ID przedmiotu", true, 3)
-	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot bez archiwum", id)}}}}
+	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Ostatnio usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}}}
 }
 
 // Register uses POST upsert for /bot; it does not overwrite unrelated commands.
@@ -383,4 +410,17 @@ func Register(ctx context.Context, app, guild, token string) error {
 		return fmt.Errorf("Discord %s: %s", res.Status, b)
 	}
 	return nil
+}
+
+// Everyone who can see the shared channel message may navigate its active pages;
+// mutations and all other commands still require the configured roles.
+func (h Handler) boardReadOnly(i Interaction) bool {
+	if h.Board == nil || i.Guild != h.Guild || i.Channel != h.Channel || i.Member.User.ID == "" || i.Type != 3 || i.Message.ID == "" {
+		return false
+	}
+	if h.Board.Link() != "https://discord.com/channels/"+i.Guild+"/"+i.Channel+"/"+i.Message.ID {
+		return false
+	}
+	parts := strings.Split(i.Data.CustomID, ":")
+	return len(parts) == 5 && parts[0] == "timer" && parts[1] == "nav" && parts[2] == "all"
 }

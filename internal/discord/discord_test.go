@@ -102,13 +102,13 @@ func TestListEditingAndPagination(t *testing.T) {
 	}
 	out := h.list(context.Background(), "", 0, false)
 	d := out["data"].(M)
-	text := d["content"].(string)
-	if !strings.Contains(text, "1/2") || strings.Index(text, "Key 0") > strings.Index(text, "Key 1") || len(text) > 2000 {
+	text := d["embeds"].([]M)[0]["description"].(string)
+	if !strings.Contains(text, "1/3") || strings.Index(text, "Key 0") > strings.Index(text, "Key 1") || len(text) > 2000 {
 		t.Fatal(text)
 	}
 	rows := d["components"].([]M)
 	opts := rows[0]["components"].([]M)[0]["options"].([]M)
-	if len(opts) != 10 {
+	if len(opts) != 5 {
 		t.Fatal(opts)
 	}
 	val := opts[0]["value"].(string)
@@ -118,11 +118,11 @@ func TestListEditingAndPagination(t *testing.T) {
 		t.Fatal(modal)
 	}
 	save := send(5, M{"custom_id": modal["data"].(M)["custom_id"], "components": []M{{"type": 18, "component": M{"custom_id": "hours", "value": "100"}}}})
-	if save["type"] != 7 || strings.Contains(save["data"].(M)["content"].(string), id) {
+	if save["type"] != 7 || strings.Contains(save["data"].(M)["embeds"].([]M)[0]["description"].(string), id) {
 		t.Fatal(save)
 	}
-	next := send(3, M{"custom_id": "timer:nav:all:1:2"})
-	if next["type"] != 7 || !strings.Contains(next["data"].(M)["content"].(string), id) {
+	next := send(3, M{"custom_id": "timer:nav:all:2:2"})
+	if next["type"] != 7 || !strings.Contains(next["data"].(M)["embeds"].([]M)[0]["description"].(string), id) {
 		t.Fatal(next)
 	}
 	stale := send(3, M{"custom_id": "timer:pick:all:0", "values": []string{val}})
@@ -130,7 +130,7 @@ func TestListEditingAndPagination(t *testing.T) {
 		t.Fatal(stale)
 	}
 	del := send(3, M{"custom_id": "timer:delete:" + id + ":2"})
-	if del["type"] != 7 || len(s.List()) != 11 {
+	if del["type"] != 7 || len(s.List()) != 12 {
 		t.Fatal(del)
 	}
 }

@@ -51,11 +51,11 @@ func TestLifecycle(t *testing.T) {
 	if _, e = s.Execute(context.Background(), core.Request{Command: "show", Params: map[string]string{"id": v.ID}}); e == nil {
 		t.Fatal("expired visible")
 	}
-	if n, e := store.Prune(now); e != nil || n != 1 {
+	if n, e := store.Prune(now); e != nil || n != 0 {
 		t.Fatal(n, e)
 	}
-	if _, e = store.Get(v.ID); e == nil {
-		t.Fatal("expired not deleted")
+	if archived := call("list", map[string]string{"status": "archive"}).([]View); len(archived) != 1 || archived[0].ID != v.ID {
+		t.Fatal(archived)
 	}
 	if _, e = s.Execute(context.Background(), core.Request{Command: "delete", Params: map[string]string{"id": m.ID, "version": "0"}}); e == nil {
 		t.Fatal("stale delete accepted")
@@ -65,10 +65,16 @@ func TestLifecycle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(reopened.List()) != 0 {
-		t.Fatal("deletion not persisted")
+	if len(reopened.List()) != 2 {
+		t.Fatal("archive not persisted")
 	}
-
+	if archived := call("list", map[string]string{"status": "archive"}).([]View); len(archived) != 2 {
+		t.Fatal(archived)
+	}
+	now = now.Add(7 * 24 * time.Hour)
+	if n, e := reopened.Prune(now); e != nil || n != 2 {
+		t.Fatal(n, e)
+	}
 }
 
 func TestCatalogAdd(t *testing.T) {
@@ -107,11 +113,56 @@ func TestPruneLegacy(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if n, e := s.Prune(now); n != 2 || e != nil {
+	if n, e := s.Prune(now); n != 0 || e != nil {
 		t.Fatal(n, e)
 	}
 	s, e := Open(path)
-	if e != nil || len(s.List()) != 1 || s.List()[0].ID != "active" {
+	if e != nil || len(s.List()) != 3 {
 		t.Fatal(e)
+	}
+}
+
+func TestRetentionAndMap(t *testing.T) {
+	c, e := catalog.Load("")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for n := range c.Entries {
+		if c.Entries[n].Name == "zloty klucz" {
+			c.Entries[n].LocationID = "12345"
+			c.Entries[n].UseDescription = "test destination"
+		}
+	}
+	st, _ := Open(filepath.Join(t.TempDir(), "db.json"))
+	now := time.Now().UTC()
+	days := 2
+	st.Retention = 48 * time.Hour
+	s := &Service{Store: st, Catalog: c, Config: Config{Guild: "WKS", KeyHours: 120, Zone: time.UTC, ArchiveDays: &days}, Now: func() time.Time { return now }}
+	call := func(cmd string, p map[string]string) any {
+		t.Helper()
+		v, e := s.Execute(context.Background(), core.Request{Command: cmd, Params: p})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	v := call("add", map[string]string{"raw": "zloty klucz AL,OS", "location": "Rusalka"}).(View)
+	if v.UseLocationID != "12345" || v.Location != "Rusalka" || v.MapURL == "" || len(v.Allies) != 2 {
+		t.Fatal(v)
+	}
+	call("delete", map[string]string{"id": v.ID})
+	if len(call("list", nil).([]View)) != 0 {
+		t.Fatal("deleted active")
+	}
+	a := call("list", map[string]string{"status": "archive"}).([]View)
+	if len(a) != 1 || a[0].RemainingHours != 0 || a[0].RemovedAt == nil {
+		t.Fatal(a)
+	}
+	now = now.Add(48 * time.Hour)
+	if len(call("list", map[string]string{"status": "archive"}).([]View)) != 0 {
+		t.Fatal("archive retained past cutoff")
+	}
+	if n, e := st.Prune(now); n != 1 || e != nil {
+		t.Fatal(n, e)
 	}
 }

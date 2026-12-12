@@ -55,6 +55,11 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	days, err := strconv.Atoi(env("ARCHIVE_DAYS", "7"))
+	if err != nil || days < 0 || days > 365 {
+		log.Fatal("ARCHIVE_DAYS: 0–365")
+	}
+	store.Retention = time.Duration(days) * 24 * time.Hour
 	if n, e := store.Prune(time.Now()); e != nil {
 		log.Fatal(e)
 	} else if n > 0 {
@@ -82,8 +87,14 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	if path := os.Getenv("KEY_CATALOG_FILE"); path != "" {
+		if err := cat.LoadKeys(path); err != nil {
+			log.Fatal(err)
+		}
+	}
 	router := core.New()
-	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over}, Now: time.Now})
+	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
+	var board *discord.Board
 	mux := http.NewServeMux()
 	webui.Handler{Router: router, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
@@ -104,11 +115,20 @@ func main() {
 		if len(roles) == 0 || g == "" || (public && ch == "") {
 			log.Fatal("Discord requires guild, role IDs; public cards require a channel")
 		}
-		mux.Handle("/discord/interactions", discord.Handler{Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
+		if env("DISCORD_BOARD_ENABLED", "false") == "true" {
+			if ch == "" || os.Getenv("DISCORD_BOT_TOKEN") == "" {
+				log.Fatal("Discord board requires channel and token")
+			}
+			board = discord.NewBoard(router, g, ch, os.Getenv("DISCORD_BOT_TOKEN"), env("DISCORD_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".discord-board.json"))
+		}
+		mux.Handle("/discord/interactions", discord.Handler{Board: board, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
 	}
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if board != nil {
+		go board.Run(ctx)
+	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

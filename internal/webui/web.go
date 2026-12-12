@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
 	"crypto/subtle"
@@ -105,10 +106,22 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "list"})
+	status := "active"
+	if r.URL.Query().Get("view") == "archive" {
+		status = "archive"
+	}
+	v, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "list", Params: map[string]string{"status": status}})
 	if e != nil {
 		http.Error(w, e.Error(), 400)
 		return
+	}
+	var keys []catalog.Entry
+	if r.URL.Query().Get("view") == "keys" {
+		if x, err := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: "keys"}); err == nil {
+			keys = x.([]catalog.Entry)
+		} else {
+			errText = err.Error()
+		}
 	}
 	var edit *timer.View
 	if id := r.URL.Query().Get("edit"); id != "" {
@@ -126,5 +139,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		Guild, Error string
 		Items        []timer.View
 		Edit         *timer.View
-	}{h.Guild, errText, v.([]timer.View), edit})
+		View         string
+		Keys         []catalog.Entry
+	}{h.Guild, errText, v.([]timer.View), edit, r.URL.Query().Get("view"), keys})
 }

@@ -46,7 +46,7 @@ func TestAPIAndWeb(t *testing.T) {
 	req.SetBasicAuth("a", "p")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://example.com")
-	if w := do(req); w.Code != 303 || len(store.List()) != 0 {
+	if w := do(req); w.Code != 303 || len(store.List()) != 1 || !store.List()[0].Archived {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

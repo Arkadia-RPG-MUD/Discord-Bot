@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -15,12 +16,13 @@ import (
 var keys []byte
 
 type Entry struct {
-	Name        string   `json:"name"`
-	Kind        string   `json:"kind"`
-	Region      string   `json:"region,omitempty"`
-	LocationID  string   `json:"location_id,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Types       []string `json:"types,omitempty"`
+	Name           string   `json:"name"`
+	Kind           string   `json:"kind"`
+	Region         string   `json:"region,omitempty"`
+	LocationID     string   `json:"location_id,omitempty"`
+	Description    string   `json:"description,omitempty"`
+	UseDescription string   `json:"use_description,omitempty"`
+	Types          []string `json:"types,omitempty"`
 }
 type Catalog struct {
 	Entries     []Entry
@@ -142,4 +144,45 @@ func (c *Catalog) ParseAdd(raw string) (map[string]string, error) {
 		return p, nil
 	}
 	return nil, fmt.Errorf("nie rozpoznano nazwy w katalogu; sprawdź /bot timer check")
+}
+
+func (e Entry) MapURL() string {
+	if e.Kind != "key" {
+		return ""
+	}
+	if n, err := strconv.ParseUint(e.LocationID, 10, 64); err == nil && n > 0 {
+		return "https://delwing.github.io/arkadia-mapa/?loc=" + strconv.FormatUint(n, 10)
+	}
+	return ""
+}
+
+// LoadKeys overrides the embedded key catalog with a complete editable file.
+func (c *Catalog) LoadKeys(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var entries []Entry
+	if err = json.Unmarshal(b, &entries); err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return fmt.Errorf("pusty katalog kluczy")
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		k := Normalize(e.Name)
+		if k == "" || seen[k] || e.Kind != "key" || (e.LocationID != "" && e.MapURL() == "") {
+			return fmt.Errorf("nieprawidłowy klucz: %s", e.Name)
+		}
+		seen[k] = true
+	}
+	for _, e := range c.Entries {
+		if e.Kind == "magic" {
+			entries = append(entries, e)
+		}
+	}
+	c.Entries = entries
+	sort.Slice(c.Entries, func(i, j int) bool { return c.Entries[i].Name < c.Entries[j].Name })
+	return nil
 }

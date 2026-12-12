@@ -16,19 +16,20 @@ import (
 )
 
 type Item struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	TakenAt   time.Time `json:"taken_at"`
-	Hours     int       `json:"hours"`
-	Owner     string    `json:"owner"`
-	Allies    []string  `json:"allies"`
-	Location  string    `json:"location"`
-	CreatedBy string    `json:"created_by"`
-	UpdatedBy string    `json:"updated_by"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Archived  bool      `json:"archived"`
-	Version   int       `json:"version"`
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Name      string     `json:"name"`
+	TakenAt   time.Time  `json:"taken_at"`
+	Hours     int        `json:"hours"`
+	Owner     string     `json:"owner"`
+	Allies    []string   `json:"allies"`
+	Location  string     `json:"location"`
+	CreatedBy string     `json:"created_by"`
+	UpdatedBy string     `json:"updated_by"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	RemovedAt *time.Time `json:"removed_at,omitempty"`
+	Archived  bool       `json:"archived"`
+	Version   int        `json:"version"`
 }
 
 func (i Item) Expires() time.Time { return i.TakenAt.Add(time.Duration(i.Hours) * time.Hour) }
@@ -47,6 +48,9 @@ type View struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	Status         string    `json:"status"`
 	RemainingHours float64   `json:"remaining_hours"`
+	UseLocationID  string    `json:"use_location_id,omitempty"`
+	UseDescription string    `json:"use_description,omitempty"`
+	MapURL         string    `json:"map_url,omitempty"`
 	ExpiresLocal   string    `json:"expires_local"`
 }
 
@@ -55,7 +59,18 @@ func (s *Service) view(i Item, now time.Time) View {
 	if zone == nil {
 		zone = time.UTC
 	}
-	return View{Item: i, ExpiresAt: i.Expires(), Status: i.Status(now), RemainingHours: max(0, i.Expires().Sub(now).Hours()), ExpiresLocal: i.Expires().In(zone).Format("2006-01-02 15:04")}
+	v := View{Item: i, ExpiresAt: i.Expires(), Status: i.Status(now), RemainingHours: max(0, i.Expires().Sub(now).Hours()), ExpiresLocal: i.Expires().In(zone).Format("2006-01-02 15:04")}
+	if v.Status != "active" {
+		v.RemainingHours = 0
+	}
+	if s.Catalog != nil && i.Kind == "key" {
+		if e, err := s.Catalog.Resolve(i.Name, "key"); err == nil {
+			v.UseLocationID = e.LocationID
+			v.UseDescription = e.UseDescription
+			v.MapURL = e.MapURL()
+		}
+	}
+	return v
 }
 
 // Store is intentionally replaceable, e.g. by SQLite/PostgreSQL.
@@ -72,6 +87,7 @@ type Config struct {
 	KeyHours, MagicHours int
 	MagicOverrides       map[string]int
 	Zone                 *time.Location
+	ArchiveDays          *int
 }
 type Service struct {
 	Store   Store
@@ -85,6 +101,11 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 	p := r.Params
 	now := s.Now().UTC()
 	switch r.Command {
+	case "keys":
+		if s.Catalog == nil {
+			return nil, errors.New("katalog niedostępny")
+		}
+		return s.Catalog.Search("", "key", 10000), nil
 	case "check":
 		if s.Catalog == nil {
 			return nil, errors.New("katalog niedostępny")
@@ -93,14 +114,15 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 
 	case "list":
 		out := []View{}
-		if p["status"] != "" && p["status"] != "active" && p["status"] != "all" {
-			return nil, errors.New("rejestr zawiera tylko aktywne przedmioty")
+		if p["status"] != "" && p["status"] != "active" && p["status"] != "all" && p["status"] != "archive" {
+			return nil, errors.New("nieznany filtr statusu")
 		}
 		if p["kind"] != "" && p["kind"] != "key" && p["kind"] != "magic" {
 			return nil, errors.New("nieznany typ")
 		}
 		for _, i := range s.Store.List() {
-			if i.Status(now) == "active" && (p["kind"] == "" || p["kind"] == i.Kind) {
+			active := i.Status(now) == "active"
+			if ((p["status"] != "archive" && active) || (p["status"] == "archive" && !active && now.Before(i.ArchiveTime().Add(s.retention())))) && (p["kind"] == "" || p["kind"] == i.Kind) {
 				out = append(out, s.view(i, now))
 			}
 		}
@@ -124,7 +146,11 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		if s.Catalog != nil {
 			if raw := p["raw"]; raw != "" {
 				var e error
-				p, e = s.Catalog.ParseAdd(raw)
+				parsed, err := s.Catalog.ParseAdd(raw)
+				e = err
+				for k, v := range parsed {
+					p[k] = v
+				}
 				if e != nil {
 					return nil, e
 				}
@@ -171,16 +197,24 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		}
 		return s.view(i, now), nil
 	case "delete":
-		e := s.Store.Delete(p["id"], func(i Item) error {
-			if v := p["version"]; v != "" && v != strconv.Itoa(i.Version) {
-				return errors.New("rekord zmieniony; otwórz go ponownie")
+		_, e := s.Store.Update(p["id"], func(i Item) (Item, error) {
+			if i.Status(now) != "active" {
+				return i, errors.New("przedmiotu już nie ma w rejestrze")
 			}
-			return nil
+			if v := p["version"]; v != "" && v != strconv.Itoa(i.Version) {
+				return i, errors.New("rekord zmieniony; otwórz go ponownie")
+			}
+			i.Archived = true
+			i.RemovedAt = &now
+			i.UpdatedAt = now
+			i.UpdatedBy = r.Actor
+			i.Version++
+			return i, nil
 		})
 		if e != nil {
 			return nil, e
 		}
-		return "Usunięto przedmiot.", nil
+		return "Usunięto z aktywnego rejestru.", nil
 	case "edit":
 		i, e := s.Store.Update(p["id"], func(i Item) (Item, error) {
 			if i.Status(now) != "active" {
@@ -274,4 +308,22 @@ func (s *Service) apply(i *Item, p map[string]string, now time.Time) error {
 		i.Allies = []string{}
 	}
 	return nil
+}
+
+func (i Item) ArchiveTime() time.Time {
+	if i.Archived {
+		if i.RemovedAt != nil {
+			return *i.RemovedAt
+		}
+		if !i.UpdatedAt.IsZero() {
+			return i.UpdatedAt
+		}
+	}
+	return i.Expires()
+}
+func (s *Service) retention() time.Duration {
+	if s.Config.ArchiveDays != nil {
+		return time.Duration(*s.Config.ArchiveDays) * 24 * time.Hour
+	}
+	return 7 * 24 * time.Hour
 }

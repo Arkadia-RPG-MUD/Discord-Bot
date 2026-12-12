@@ -38,3 +38,27 @@ func TestCatalog(t *testing.T) {
 		t.Fatal(p, e)
 	}
 }
+
+func TestEditableKeyCatalog(t *testing.T) {
+	c, e := Load("")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := filepath.Join(t.TempDir(), "keys.json")
+	if e = os.WriteFile(p, []byte(`[{"kind":"key","name":"zloty klucz","location_id":"12345","use_description":"test"}]`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.LoadKeys(p); e != nil {
+		t.Fatal(e)
+	}
+	entry, e := c.Resolve("złoty klucz", "key")
+	if e != nil || entry.MapURL() != "https://delwing.github.io/arkadia-mapa/?loc=12345" || entry.UseDescription != "test" {
+		t.Fatal(entry, e)
+	}
+	if e = os.WriteFile(p, []byte(`[{"kind":"key","name":"zloty klucz","location_id":"bad"}]`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if c.LoadKeys(p) == nil {
+		t.Fatal("accepted invalid ID")
+	}
+}

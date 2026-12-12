@@ -11,13 +11,14 @@ import (
 
 // FileStore persists an atomic JSON snapshot. One process per file.
 type FileStore struct {
-	mu    sync.RWMutex
-	path  string
-	items map[string]Item
+	mu        sync.RWMutex
+	path      string
+	items     map[string]Item
+	Retention time.Duration
 }
 
 func Open(path string) (*FileStore, error) {
-	s := &FileStore{path: path, items: map[string]Item{}}
+	s := &FileStore{path: path, items: map[string]Item{}, Retention: 7 * 24 * time.Hour}
 	b, e := os.ReadFile(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return s, nil
@@ -33,7 +34,14 @@ func Open(path string) (*FileStore, error) {
 	}
 	return s, nil
 }
-func clone(i Item) Item { i.Allies = append([]string{}, i.Allies...); return i }
+func clone(i Item) Item {
+	i.Allies = append([]string{}, i.Allies...)
+	if i.RemovedAt != nil {
+		t := *i.RemovedAt
+		i.RemovedAt = &t
+	}
+	return i
+}
 func (s *FileStore) List() []Item {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -136,13 +144,13 @@ func (s *FileStore) Delete(id string, validate func(Item) error) error {
 	return nil
 }
 
-// Prune permanently removes expired and legacy archived records in one atomic write.
+// Prune permanently removes records beyond the retention period in one atomic write.
 func (s *FileStore) Prune(now time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := map[string]Item{}
 	for id, i := range s.items {
-		if i.Status(now) != "active" {
+		if i.Status(now) != "active" && !now.Before(i.ArchiveTime().Add(s.Retention)) {
 			removed[id] = i
 			delete(s.items, id)
 		}

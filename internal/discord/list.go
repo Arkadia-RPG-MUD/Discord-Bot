@@ -1,15 +1,17 @@
 package discord
 
 import (
+	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 )
 
-const pageSize = 10
+const pageSize = 5
 
 func short(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
@@ -24,8 +26,21 @@ func short(s string, n int) string {
 	}
 	return s
 }
+func md(s string) string {
+	return strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "~", "\\~", "<", "‹", ">", "›", "|", "¦", "`", "’").Replace(s)
+}
+func link(name, url string) string {
+	if url != "" {
+		return "[" + md(name) + "](" + url + ")"
+	}
+	return md(name)
+}
 func (h Handler) list(ctx context.Context, kind string, page int, update bool) M {
-	v, e := h.Router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: map[string]string{"kind": kind}})
+	p := map[string]string{"kind": kind}
+	if kind == "archive" {
+		p = map[string]string{"status": "archive"}
+	}
+	v, e := h.Router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: p})
 	if e != nil {
 		return msg(e.Error())
 	}
@@ -38,21 +53,36 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	pages := max(1, (len(items)+pageSize-1)/pageSize)
 	page = max(0, min(page, pages-1))
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Timery — %d aktywnych | %d/%d**\nPozostałe godziny · czas serwera\n```text\n", len(items), page+1, pages)
-	fmt.Fprintf(&b, "%-3s | %-38s | %7s | %-16s | %s\n", "M/K", "PRZEDMIOT", "h", "WYGASA", "ID")
+	title := "Timery — aktywne"
+	if kind == "archive" {
+		title = "Archiwum"
+	}
+	fmt.Fprintf(&b, "**%s | %d przedmiotów | %d/%d**\nM/K · PRZEDMIOT · POZOST. h · WYGASA · WSPÓLNY · LOK. WYJĘCIA · ID\n", title, len(items), page+1, pages)
 	opts := []M{}
 	for _, v := range items[page*pageSize : min(len(items), (page+1)*pageSize)] {
 		k := "K"
 		if v.Kind == "magic" {
 			k = "M"
 		}
-		fmt.Fprintf(&b, "%-3s | %-38s | %7.1f | %-16s | %s\n", k, short(v.Name, 38), v.RemainingHours, v.ExpiresLocal, v.ID)
-		opts = append(opts, M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)})
+		shared := "—"
+		if len(v.Allies) > 0 {
+			shared = strings.Join(v.Allies, ", ")
+		}
+		loc := v.Location
+		if loc == "" {
+			loc = "—"
+		}
+		fmt.Fprintf(&b, "%s | %s | **%.1f h** | %s | %s | %s | `%s`\n", k, link(short(v.Name, 100), v.MapURL), v.RemainingHours, v.ExpiresLocal, md(short(shared, 80)), md(short(loc, 110)), v.ID)
+		if kind == "archive" {
+			fmt.Fprintf(&b, "↳ %s\n", v.Status)
+		}
+		if kind != "archive" {
+			opts = append(opts, M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)})
+		}
 	}
 	if len(items) == 0 {
-		b.WriteString("Brak aktywnych przedmiotów.\n")
+		b.WriteString("Brak przedmiotów.\n")
 	}
-	b.WriteString("```")
 	rows := []M{}
 	if len(opts) > 0 {
 		rows = append(rows, M{"type": 1, "components": []M{{"type": 3, "custom_id": fmt.Sprintf("timer:pick:%s:%d", kind, page), "placeholder": "Edytuj przedmiot…", "options": opts}}})
@@ -63,11 +93,42 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 		page     int
 		disabled bool
 	}{{"Poprzednia", max(0, page-1), page == 0}, {"Odśwież", page, false}, {"Następna", min(pages-1, page+1), page == pages-1}} {
-		// Component IDs must be unique even when navigation buttons are disabled.
 		buttons = append(buttons, M{"type": 2, "style": 2, "label": x.label, "custom_id": fmt.Sprintf("timer:nav:%s:%d:%d", kind, x.page, len(buttons)), "disabled": x.disabled})
 	}
 	rows = append(rows, M{"type": 1, "components": buttons})
-	data := M{"content": b.String(), "components": rows, "embeds": []M{}, "allowed_mentions": M{"parse": []string{}}}
+	// Embed permits 4096 characters and keeps Markdown links clickable. No code block.
+	data := M{"content": "Ostatnie odświeżenie <t:" + fmt.Sprint(time.Now().Unix()) + ":R>", "embeds": []M{{"description": b.String()}}, "components": rows, "allowed_mentions": M{"parse": []string{}}}
+	typ := 4
+	if update {
+		typ = 7
+	} else {
+		data["flags"] = 64
+	}
+	return M{"type": typ, "data": data}
+}
+func (h Handler) keysPage(ctx context.Context, page int, update bool) M {
+	v, e := h.Router.Execute(ctx, core.Request{Module: "timer", Command: "keys"})
+	if e != nil {
+		return msg(e.Error())
+	}
+	items := v.([]catalog.Entry)
+	const n = 6
+	pages := max(1, (len(items)+n-1)/n)
+	page = max(0, min(page, pages-1))
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Katalog kluczy (%d) | %d/%d**\n", len(items), page+1, pages)
+	for _, entry := range items[page*n : min(len(items), (page+1)*n)] {
+		id := entry.LocationID
+		if id == "" {
+			id = "brak ID"
+		}
+		desc := entry.Description
+		if desc == "" {
+			desc = "brak opisu"
+		}
+		fmt.Fprintf(&b, "%s | %s | %s\n", link(short(entry.Name, 100), entry.MapURL()), md(id), md(short(desc, 100))+" | "+md(short(entry.UseDescription, 100)))
+	}
+	data := M{"content": "", "embeds": []M{{"description": b.String()}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{{"type": 1, "components": []M{{"type": 2, "style": 2, "label": "Poprzednia", "custom_id": fmt.Sprintf("timer:keys:%d:prev", max(0, page-1)), "disabled": page == 0}, {"type": 2, "style": 2, "label": "Następna", "custom_id": fmt.Sprintf("timer:keys:%d:next", min(pages-1, page+1)), "disabled": page == pages-1}}}}}
 	typ := 4
 	if update {
 		typ = 7

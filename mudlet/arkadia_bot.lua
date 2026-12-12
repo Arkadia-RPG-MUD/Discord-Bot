@@ -29,9 +29,13 @@ function ArkadiaBot.command(module, command, raw)
   end
   if module ~= "timer" then cecho("\n<red>[bot] Nieznany moduł.\n"); return end
   if command == "add" then
-    ArkadiaBot.request(module,command,{raw=raw or ""})
+    ArkadiaBot.request(module,command,{raw=parts[1] or "",location=parts[2] or ""})
   elseif command == "check" then
     ArkadiaBot.request(module,command,{name=raw or ""})
+  elseif command == "keys" then
+    ArkadiaBot.request(module,command,{})
+  elseif command == "archive" then
+    ArkadiaBot.request(module,"list",{status="archive"})
   elseif command == "list" then
     local kind = parts[1] or ""
     if kind == "active" or kind == "all" then kind = parts[2] or "" end
@@ -48,24 +52,50 @@ function ArkadiaBot.command(module, command, raw)
   else cecho("\n<red>[bot] Nieznana komenda.\n") end
 end
 
-local function showItem(item)
-  echo(string.format("\n[bot] %s | %s | %s | wygasa: %s | ID: %s\n",item.kind,item.name,item.status,item.expires_local or item.expires_at,item.id))
-  echo("  Gildia: " .. item.owner .. " | sojusznicy: " .. table.concat(item.allies or {}, ", ") .. " | " .. (item.location or "") .. "\n")
-end
 local function utf8len(s)
   local _, n = s:gsub("[^\128-\191]", "")
   return n
 end
 local function pad(s, n) return s .. string.rep(" ", math.max(0, n-utf8len(s))) end
+local function clean(s) return (tostring(s or ""):gsub("[%c]", " "):gsub("|", "/")) end
+local function linkedName(name, id, desc)
+  id=tostring(id or "")
+  if id:match("^%d+$") and tonumber(id)>0 then
+    echoLink(name, function() expandAlias("/idz " .. id) end, desc ~= "" and desc or ("/idz " .. id), false)
+  else echo(name) end
+end
+local function showItem(item)
+  echo("\n[bot] " .. item.kind .. " | ")
+  linkedName(clean(item.name),item.use_location_id,item.use_description or "")
+  echo(" | "..item.status.." | wygasa: "..(item.expires_local or item.expires_at).." | ID: "..item.id.."\n")
+  echo("  Gildia: "..item.owner.." | sojusznicy: "..table.concat(item.allies or {}, ", ").." | "..(item.location or "").."\n")
+end
 local function showList(items)
-  local width = 38
-  for _,item in ipairs(items) do width = math.max(width, utf8len(item.name)) end
-  local fmt = "%-3s | %s | %10s | %-16s | %s\n"
-  echo("\n" .. string.format(fmt, "M/K", pad("PRZEDMIOT", width), "POZOST. h", "WYGASA", "ID"))
-  echo(string.rep("-", 3+width+10+16+16+12) .. "\n")
+  local width,sharedWidth,locWidth=38,7,13
   for _,item in ipairs(items) do
-    echo(string.format(fmt, item.kind == "magic" and "M" or "K", pad(item.name, width),
-      string.format("%.1f", item.remaining_hours or 0), item.expires_local or item.expires_at, item.id))
+    width=math.max(width,utf8len(clean(item.name)))
+    sharedWidth=math.max(sharedWidth,utf8len(clean(table.concat(item.allies or {}, ", "))))
+    locWidth=math.max(locWidth,utf8len(clean(item.location)))
+  end
+  local header="M/K | "..pad("PRZEDMIOT",width).." |  POZOST. h | WYGASA           | "..pad("WSPÓLNY",sharedWidth).." | "..pad("LOK. WYJĘCIA",locWidth).." | ID"
+  echo("\n"..header.."\n"..string.rep("-",utf8len(header)+14).."\n")
+  for _,item in ipairs(items) do
+    local name=clean(item.name)
+    local shared=clean(table.concat(item.allies or {}, ", "));if shared=="" then shared="-" end
+    local loc=clean(item.location);if loc=="" then loc="-" end
+    echo((item.kind=="magic" and "M" or "K").."   | ")
+    linkedName(name,item.use_location_id,item.use_description or "")
+    echo(string.rep(" ",math.max(0,width-utf8len(name)))..string.format(" | %10.1f | %-16s | %s | %s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth),pad(loc,locWidth),item.id))
+    if item.status~="active" then echo(" | "..item.status) end
+    echo("\n")
+  end
+end
+local function showCatalog(items)
+  local width=38;for _,item in ipairs(items) do width=math.max(width,utf8len(clean(item.name))) end
+  echo("\n"..pad("PRZEDMIOT",width).." | ID LOKACJI | REGION | OPIS | PRZEZNACZENIE\n")
+  for _,item in ipairs(items) do
+    local name=clean(item.name);linkedName(name,item.location_id,item.use_description or "")
+    echo(string.rep(" ",math.max(0,width-utf8len(name))).." | "..(item.location_id or "-").." | "..clean(item.region).." | "..clean(item.description).." | "..clean(item.use_description).."\n")
   end
 end
 function ArkadiaBot.onDone(event, url, response)
@@ -77,9 +107,7 @@ function ArkadiaBot.onDone(event, url, response)
   elseif data.id then showItem(data)
   elseif #data == 0 then echo("\n[bot] Brak rekordów.\n")
   elseif data[1].id then showList(data)
-  else for _,item in ipairs(data) do
-    if not item.id then echo("\n[bot] " .. item.kind .. " | " .. item.name .. " | " .. (item.region or "") .. " | " .. (item.description or "") .. "\n") end
-  end end
+  else showCatalog(data) end
 end
 function ArkadiaBot.onError(event, message, url)
   if url == ArkadiaBot.url or message == ArkadiaBot.url then echo("\n[bot] Błąd HTTP; sprawdź konfigurację i log serwera.\n") end

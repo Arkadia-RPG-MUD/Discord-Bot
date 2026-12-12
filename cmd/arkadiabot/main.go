@@ -126,11 +126,41 @@ func main() {
 		}
 		mux.Handle("/discord/interactions", discord.Handler{Board: board, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
 	}
+	var reminders *discord.ReminderWorker
+	if ch := strings.TrimSpace(os.Getenv("DISCORD_REMINDER_CHANNEL_ID")); ch != "" && env("REMINDER_ENABLED", "true") == "true" {
+		if n, e := strconv.ParseUint(ch, 10, 64); e != nil || n == 0 || os.Getenv("DISCORD_BOT_TOKEN") == "" {
+			log.Fatal("Reminders require a valid DISCORD_REMINDER_CHANNEL_ID and DISCORD_BOT_TOKEN")
+		}
+		hs, e := discord.ParseReminderHours(env("REMINDER_HOURS", "1,6,12,24,48"))
+		if e != nil {
+			log.Fatal(e)
+		}
+		qs, e := discord.ParseQuietTime(env("REMINDER_QUIET_START", "23:00"))
+		if e != nil {
+			log.Fatal(e)
+		}
+		qe, e := discord.ParseQuietTime(env("REMINDER_QUIET_END", "06:00"))
+		if e != nil {
+			log.Fatal(e)
+		}
+		kinds := map[string]bool{}
+		for _, k := range strings.Split(env("REMINDER_KINDS", "key"), ",") {
+			k = strings.TrimSpace(k)
+			if k != "key" && k != "magic" {
+				log.Fatal("REMINDER_KINDS: key,magic")
+			}
+			kinds[k] = true
+		}
+		reminders = discord.NewReminderWorker(store, discord.ReminderConfig{Channel: ch, Token: os.Getenv("DISCORD_BOT_TOKEN"), Path: env("REMINDER_STATE_FILE", env("DATA_FILE", "data/timers.json")+".reminders.json"), Hours: hs, Kinds: kinds, Zone: zone, QuietStart: qs, QuietEnd: qe})
+	}
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if board != nil {
 		go board.Run(ctx)
+	}
+	if reminders != nil {
+		go reminders.Run(ctx)
 	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)

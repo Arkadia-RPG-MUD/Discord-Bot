@@ -1,6 +1,37 @@
-# Arkadia Bot — framework gildii v0.5
+# Arkadia Bot — framework gildii v0.6
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
+
+## Aktualizacja v0.5.1 → v0.6: alarmy i Mudlet
+
+Dodaj poniższe ustawienia do rzeczywistego pliku środowiska usługi (np. `/etc/arkadiabot.env`), zachowując istniejące wartości i dane:
+
+```ini
+DISCORD_REMINDER_CHANNEL_ID=
+REMINDER_ENABLED=true
+REMINDER_HOURS=1,6,12,24,48
+REMINDER_KINDS=key
+REMINDER_QUIET_START=23:00
+REMINDER_QUIET_END=06:00
+REMINDER_STATE_FILE=/var/lib/arkadiabot/reminders.json
+```
+
+Wpisz ID kanału alarmów. Puste ID lub `REMINDER_ENABLED=false` wyłącza alarmy. Bot musi mieć token oraz uprawnienia View Channel, Send Messages i Mention @everyone, @here, and All Roles w tym kanale. Nie potrzebuje Administratora ani Gateway. Możesz użyć innego kanału niż rejestr. Alarm zaczyna się od `@here`; dane użytkownika nie mogą generować dodatkowych pingów.
+
+Worker sprawdza aktywne rekordy co minutę, według realnych godzin do wygaśnięcia. Domyślnie alarmy tylko dla kluczy; `REMINDER_KINDS=key,magic` włącza również magię. Progi to oddzielone przecinkiem liczby całkowite 1–8760, kolejność dowolna. Każdy próg wysyłany maksymalnie raz w normalnej pracy, dla danej daty wygaśnięcia. Jeśli kilka progów minęło (cisza nocna, restart, awaria), wysyłany jest jedynie najpilniejszy aktualny próg, nigdy alarm po wygaśnięciu. Przy zmianie daty wygaśnięcia alarmy są liczone od nowa; zmiana opisu/lokalizacji nie resetuje stanu. Cisza nocna od 23:00 włącznie do 06:00 wyłącznie w APP_TZ, również przy zmianie czasu letniego. Równe godziny wyłączają ciszę. Przy błędzie Discorda worker próbuje ponownie w kolejnym cyklu. Stan potwierdzonych wysyłek jest zapisywany atomowo; plik musi być zapisywalny i zachowany podczas aktualizacji. Discord nonce zabezpiecza przed krótkotrwałymi powtórkami po błędach sieciowych; nie jest gwarancją exactly-once przy awarii procesu między wysłaniem a zapisem stanu. Nie uruchamiaj dwóch instancji na tych samych danych. Po zmianie kanału użyj odrębnego pliku stanu (nowy kanał będzie miał własne alarmy). Domyślna ścieżka bez REMINDER_STATE_FILE to DATA_FILE + `.reminders.json`.
+
+```sh
+go test -race ./...
+go vet ./...
+make build
+sudo systemctl stop arkadiabot
+# Zrób kopię danych, katalogu kluczy, stanu wiadomości i stanu alarmów (jeśli istnieje).
+sudo install -m 755 arkadiabot /opt/arkadiabot/arkadiabot
+sudo systemctl start arkadiabot
+sudo journalctl -u arkadiabot -n 50 --no-pager
+```
+
+Podmień skrypt `mudlet/arkadia_bot.lua`, zachowując URL oraz token. Alias pozostaje bez zmian. Wszystkie komunikaty bota, również błędy API, opisy i podpowiedzi linków, są prezentowane jako ASCII. Polskie znaki są transliterowane; inne nieobsługiwane znaki są zastępowane `?`. Dane na serwerze pozostają bez zmian. Wiersze kluczy są złote, magii niebieskie; klikalne nazwy zachowują nawigację. Test w interpreterze Lua: z katalogu projektu `lua mudlet/arkadia_bot_test.lua` (symulowane funkcje Mudlet). Nie trzeba ponownie rejestrować komend Discord.
 
 ## Aktualizacja z v0.4
 
@@ -31,7 +62,7 @@ sudo systemctl start arkadiabot
 sudo journalctl -u arkadiabot -n 50 --no-pager
 ```
 
-Nie trzeba ponownie rejestrować komend Discord ani podmieniać skryptu Mudlet. Układ wiadomości zmieni się przy pierwszej synchronizacji po restarcie. WWW → Katalog kluczy → Edytuj. Zapis działa natychmiast we wszystkich interfejsach i przeżywa restart; nazwa/typ klucza pozostają niezmienne. Uprawnienie do edycji katalogu ma użytkownik uwierzytelniony przez WEB_USER/WEB_PASSWORD, nie posiadacz API_TOKEN ani roli Discorda. Aktualizacja katalogu nie jest komendą modułu timer. Formularz chroni przed cross-origin POST oraz nadpisaniem równoległej edycji. Nie edytuj jednocześnie pliku ręcznie i przez WWW.
+Dla historycznej aktualizacji v0.4 → v0.5 nie trzeba było ponownie rejestrować komend Discord ani podmieniać skryptu Mudlet. Układ wiadomości zmieni się przy pierwszej synchronizacji po restarcie. WWW → Katalog kluczy → Edytuj. Zapis działa natychmiast we wszystkich interfejsach i przeżywa restart; nazwa/typ klucza pozostają niezmienne. Uprawnienie do edycji katalogu ma użytkownik uwierzytelniony przez WEB_USER/WEB_PASSWORD, nie posiadacz API_TOKEN ani roli Discorda. Aktualizacja katalogu nie jest komendą modułu timer. Formularz chroni przed cross-origin POST oraz nadpisaniem równoległej edycji. Nie edytuj jednocześnie pliku ręcznie i przez WWW.
 
 ### Jedna wiadomość na Discordzie
 

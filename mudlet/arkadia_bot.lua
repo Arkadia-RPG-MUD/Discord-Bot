@@ -4,9 +4,49 @@ ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
 
+-- Convert all displayed text, including API data, to printable ASCII.
+local asciiMap = {
+  ["\196\133"] = "a",
+  ["\196\135"] = "c",
+  ["\196\153"] = "e",
+  ["\197\130"] = "l",
+  ["\197\132"] = "n",
+  ["\195\179"] = "o",
+  ["\197\155"] = "s",
+  ["\197\186"] = "z",
+  ["\197\188"] = "z",
+  ["\196\132"] = "A",
+  ["\196\134"] = "C",
+  ["\196\152"] = "E",
+  ["\197\129"] = "L",
+  ["\197\131"] = "N",
+  ["\195\147"] = "O",
+  ["\197\154"] = "S",
+  ["\197\185"] = "Z",
+  ["\197\187"] = "Z",
+  ["\226\128\147"] = "-",
+  ["\226\128\148"] = "-",
+  ["\226\128\166"] = "...",
+  ["\226\128\153"] = "'",
+  ["\226\128\152"] = "'",
+  ["\226\128\156"] = "\"",
+  ["\226\128\157"] = "\"",
+  ["\194\160"] = " ",
+}
+local function ascii(s)
+  s = tostring(s or "")
+  s = s:gsub("[\194-\244][\128-\191]*", function(c) return asciiMap[c] or "?" end)
+  return (s:gsub("[^\032-\126\n\t]", "?"))
+end
+local function out(s) echo(ascii(s)) end
+local function itemColor(kind)
+  if kind == "magic" then setFgColor(100, 190, 255) -- blue
+  else setFgColor(255, 205, 95) end -- gold
+end
+
 function ArkadiaBot.request(module, command, params)
   if ArkadiaBot.token == "CHANGE_ME" then
-    cecho("\n<red>[bot] Ustaw token API w skrypcie.\n")
+    cecho("<red>\n[bot] Ustaw token API w skrypcie.\n<reset>")
     return
   end
   local data = {module=module, command=command, params=params or {}}
@@ -27,7 +67,7 @@ function ArkadiaBot.command(module, command, raw)
   for piece in ((raw or "") .. "|"):gmatch("(.-)|") do
     parts[#parts+1] = piece:match("^%s*(.-)%s*$")
   end
-  if module ~= "timer" then cecho("\n<red>[bot] Nieznany moduł.\n"); return end
+  if module ~= "timer" then cecho("<red>\n[bot] Nieznany modul.\n<reset>"); return end
   if command == "add" then
     ArkadiaBot.request(module,command,{raw=parts[1] or "",location=parts[2] or ""})
   elseif command == "check" then
@@ -49,7 +89,7 @@ function ArkadiaBot.command(module, command, raw)
     if parts[4] ~= nil then p.allies=parts[4] end
     if parts[5] ~= nil then p.location=parts[5] end
     ArkadiaBot.request(module,command,p)
-  else cecho("\n<red>[bot] Nieznana komenda.\n") end
+  else cecho("<red>\n[bot] Nieznana komenda.\n<reset>") end
 end
 
 local function utf8len(s)
@@ -57,18 +97,20 @@ local function utf8len(s)
   return n
 end
 local function pad(s, n) return s .. string.rep(" ", math.max(0, n-utf8len(s))) end
-local function clean(s) return (tostring(s or ""):gsub("[%c]", " "):gsub("|", "/")) end
+local function clean(s) return (ascii(s):gsub("[%c]", " "):gsub("|", "/")) end
 local function linkedName(name, id, desc)
   id=tostring(id or "")
   if id:match("^%d+$") and tonumber(id)>0 then
-    echoLink(name, function() expandAlias("/idz " .. id) end, desc ~= "" and desc or ("/idz " .. id), false)
-  else echo(name) end
+    echoLink(ascii(name), function() expandAlias("/idz " .. id) end, ascii(desc ~= "" and desc or ("/idz " .. id)), true)
+  else out(name) end
 end
 local function showItem(item)
-  echo("\n[bot] " .. item.kind .. " | ")
+  itemColor(item.kind)
+  out("\n[bot] " .. item.kind .. " | ")
   linkedName(clean(item.name),item.use_location_id,item.use_description or "")
-  echo(" | "..item.status.." | wygasa: "..(item.expires_local or item.expires_at).." | ID: "..item.id.."\n")
-  echo("  Gildia: "..item.owner.." | sojusznicy: "..table.concat(item.allies or {}, ", ").." | "..(item.location or "").."\n")
+  out(" | "..item.status.." | wygasa: "..(item.expires_local or item.expires_at).." | ID: "..item.id.."\n")
+  out("  Gildia: "..item.owner.." | sojusznicy: "..table.concat(item.allies or {}, ", ").." | "..(item.location or "").."\n")
+  resetFormat()
 end
 local function showList(items)
   local width,sharedWidth,locWidth=38,7,13
@@ -77,40 +119,44 @@ local function showList(items)
     sharedWidth=math.max(sharedWidth,utf8len(clean(table.concat(item.allies or {}, ", "))))
     locWidth=math.max(locWidth,utf8len(clean(item.location)))
   end
-  local header="M/K | "..pad("PRZEDMIOT",width).." |  POZOST. h | WYGASA           | "..pad("WSPÓLNY",sharedWidth).." | "..pad("LOK. WYJĘCIA",locWidth).." | ID"
-  echo("\n"..header.."\n"..string.rep("-",utf8len(header)+14).."\n")
+  local header="M/K | "..pad("PRZEDMIOT",width).." |  POZOST. h | WYGASA           | "..pad("WSPOLNY",sharedWidth).." | "..pad("LOK. WYJECIA",locWidth).." | ID"
+  out("\n"..header.."\n"..string.rep("-",utf8len(header)+14).."\n")
   for _,item in ipairs(items) do
     local name=clean(item.name)
     local shared=clean(table.concat(item.allies or {}, ", "));if shared=="" then shared="-" end
     local loc=clean(item.location);if loc=="" then loc="-" end
-    echo((item.kind=="magic" and "M" or "K").."   | ")
+    itemColor(item.kind)
+    out((item.kind=="magic" and "M" or "K").."   | ")
     linkedName(name,item.use_location_id,item.use_description or "")
-    echo(string.rep(" ",math.max(0,width-utf8len(name)))..string.format(" | %10.1f | %-16s | %s | %s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth),pad(loc,locWidth),item.id))
-    if item.status~="active" then echo(" | "..item.status) end
-    echo("\n")
+    out(string.rep(" ",math.max(0,width-utf8len(name)))..string.format(" | %10.1f | %-16s | %s | %s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth),pad(loc,locWidth),item.id))
+    if item.status~="active" then out(" | "..item.status) end
+    out("\n")
+    resetFormat()
   end
 end
 local function showCatalog(items)
   local width=38;for _,item in ipairs(items) do width=math.max(width,utf8len(clean(item.name))) end
-  echo("\n"..pad("PRZEDMIOT",width).." | ID LOKACJI | REGION | OPIS | PRZEZNACZENIE\n")
+  out("\n"..pad("PRZEDMIOT",width).." | ID LOKACJI | REGION | OPIS | PRZEZNACZENIE\n")
   for _,item in ipairs(items) do
+    itemColor(item.kind)
     local name=clean(item.name);linkedName(name,item.location_id,item.use_description or "")
-    echo(string.rep(" ",math.max(0,width-utf8len(name))).." | "..(item.location_id or "-").." | "..clean(item.region).." | "..clean(item.description).." | "..clean(item.use_description).."\n")
+    out(string.rep(" ",math.max(0,width-utf8len(name))).." | "..(item.location_id or "-").." | "..clean(item.region).." | "..clean(item.description).." | "..clean(item.use_description).."\n")
+    resetFormat()
   end
 end
 function ArkadiaBot.onDone(event, url, response)
   if url ~= ArkadiaBot.url then return end
   local ok, data = pcall(yajl.to_value, response)
-  if ok and type(data) == "string" then echo("\n[bot] " .. data .. "\n"); return end
-  if not ok or type(data) ~= "table" then echo("\n[bot] Nieprawidłowa odpowiedź API.\n"); return end
-  if data.error then echo("\n[bot] Błąd: " .. data.error .. "\n")
+  if ok and type(data) == "string" then out("\n[bot] " .. data .. "\n"); return end
+  if not ok or type(data) ~= "table" then out("\n[bot] Nieprawidlowa odpowiedz API.\n"); return end
+  if data.error then out("\n[bot] Blad: " .. data.error .. "\n")
   elseif data.id then showItem(data)
-  elseif #data == 0 then echo("\n[bot] Brak rekordów.\n")
+  elseif #data == 0 then out("\n[bot] Brak rekordow.\n")
   elseif data[1].id then showList(data)
   else showCatalog(data) end
 end
 function ArkadiaBot.onError(event, message, url)
-  if url == ArkadiaBot.url or message == ArkadiaBot.url then echo("\n[bot] Błąd HTTP; sprawdź konfigurację i log serwera.\n") end
+  if url == ArkadiaBot.url or message == ArkadiaBot.url then out("\n[bot] Blad HTTP; sprawdz konfiguracje i log serwera.\n") end
 end
 if ArkadiaBot.doneHandler then killAnonymousEventHandler(ArkadiaBot.doneHandler) end
 if ArkadiaBot.errorHandler then killAnonymousEventHandler(ArkadiaBot.errorHandler) end

@@ -1,4 +1,4 @@
-# Arkadia Bot — framework gildii v0.6.1
+# Arkadia Bot — framework gildii v0.6.2
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
 
@@ -259,3 +259,7 @@ Przycisk **Dodaj** jest widoczny na wszystkich stronach aktywnego rejestru (tak�
 Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Publiczny rejestr aktualizuje dotychczasowy Board Worker, bez tworzenia kolejnej tabeli. Każdy etap podlega dotychczasowej autoryzacji serwera, kanału i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
 
 Aktualizacja z v0.6 wymaga wyłącznie przebudowania i restartu Go. Nie wymaga zmian `.env`, migracji danych, ponownej rejestracji slash commands ani podmiany Mudleta. Zachować plik stanu wiadomości Discord i pliki danych. Testy obejmują symulowane interakcje oraz istniejący mechanizm synchronizacji rejestru; test na żywym Discordzie pozostaje do wykonania.
+
+## v0.6.2 – Jednoznaczny wynik wyszukiwania
+
+Jeśli katalog zwraca dokładnie jeden wynik (klucz lub magię), bot pokazuje nazwę i przycisk **Dodaj**, który otwiera istniejący formularz szczegółów bez wyboru z listy. Przy wielu wynikach nadal wyświetla listę; przy braku wyników pozostaje możliwość ponownego wyszukiwania. Discord nie zezwala na otwarcie kolejnego modala bezpośrednio z MODAL_SUBMIT (https://docs.discord.com/developers/interactions/receiving-and-responding), dlatego potrzebne jest jedno kliknięcie. Nie następuje automatyczny zapis przedmiotu. Autoryzacja i prywatność pozostają bez zmian. Aktualizacja wymaga tylko przebudowania i restartu Go; bez zmian konfiguracji, danych, Mudleta i rejestracji komend.

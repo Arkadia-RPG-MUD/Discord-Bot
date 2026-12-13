@@ -45,6 +45,14 @@ func (h Handler) addResults(ctx context.Context, query string) M {
 	}
 	if len(entries) == 0 {
 		content += "\nBrak dopasowań. Zmień fragment nazwy."
+	} else if len(entries) == 1 {
+		e := entries[0]
+		kind := "Klucz"
+		if e.Kind == "magic" {
+			kind = "Magia"
+		}
+		content = "**Znaleziono jeden przedmiot**\n" + kind + " · **" + md(e.Name) + "**"
+		rows = append(rows, M{"type": 1, "components": []M{{"type": 2, "style": 1, "label": "Dodaj", "custom_id": "timer:add-open:" + e.ID()}}})
 	} else {
 		opts := []M{}
 		for _, e := range entries[:min(25, len(entries))] {
@@ -60,7 +68,7 @@ func (h Handler) addResults(ctx context.Context, query string) M {
 		rows = append(rows, M{"type": 1, "components": []M{{"type": 3, "custom_id": "timer:add-pick", "placeholder": "Wybierz przedmiot…", "min_values": 1, "max_values": 1, "options": opts}}})
 	}
 	rows = append(rows, M{"type": 1, "components": []M{{"type": 2, "style": 2, "label": "Szukaj ponownie", "custom_id": "timer:add-search"}}})
-	// Modal submissions cannot open another modal directly. Respond with a private menu.
+	// Modal submissions cannot open another modal directly. Respond with a private button or menu.
 	return M{"type": 4, "data": M{"content": content, "flags": 64, "components": rows, "allowed_mentions": M{"parse": []string{}}}}
 }
 

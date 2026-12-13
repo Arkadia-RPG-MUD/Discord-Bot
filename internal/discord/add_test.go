@@ -75,27 +75,34 @@ func TestAddFromBoard(t *testing.T) {
 		if result["type"] != 4 || data["flags"] != 64 {
 			t.Fatal(result)
 		}
-		opts := data["components"].([]M)[0]["components"].([]M)[0]["options"].([]M)
-		wantKind := "Klucz"
+		component := data["components"].([]M)[0]["components"].([]M)[0]
 		wantHours := 120
 		wantName := "zloty klucz"
+		var pick M
 		if q == "azurowy" {
-			wantKind = "Magia"
 			wantHours = 192
 			wantName = "azurowy koscistobialy amulet"
-		} else if len(opts) != 2 {
-			t.Fatal(opts)
-		}
-		var value string
-		for _, opt := range opts {
-			if opt["description"] == wantKind {
-				value = opt["value"].(string)
+			entry, err := c.Resolve(wantName, "magic")
+			if err != nil || component["type"] != 2 || component["label"] != "Dodaj" || component["custom_id"] != "timer:add-open:"+entry.ID() || !strings.Contains(data["content"].(string), wantName) {
+				t.Fatal(result, err)
 			}
+			pick = M{"custom_id": component["custom_id"]}
+		} else {
+			opts := component["options"].([]M)
+			if component["type"] != 3 || len(opts) != 2 {
+				t.Fatal(opts)
+			}
+			var value string
+			for _, opt := range opts {
+				if opt["description"] == "Klucz" {
+					value = opt["value"].(string)
+				}
+			}
+			if value == "" {
+				t.Fatal(opts)
+			}
+			pick = M{"custom_id": "timer:add-pick", "values": []string{value}}
 		}
-		if value == "" {
-			t.Fatal(opts)
-		}
-		pick := M{"custom_id": "timer:add-pick", "values": []string{value}}
 		if out := send(3, "wrong", pick); out["type"] != 4 {
 			t.Fatal(out)
 		}
@@ -129,6 +136,15 @@ func TestAddFromBoard(t *testing.T) {
 		if !found {
 			t.Fatal(store.List())
 		}
+	}
+	// A unique key also uses a direct button, regardless of spelling/diacritics.
+	unique := send(5, "r", query("popękana runiczna tabliczka"))
+	component := unique["data"].(M)["components"].([]M)[0]["components"].([]M)[0]
+	if component["type"] != 2 || !strings.HasPrefix(component["custom_id"].(string), "timer:add-open:") {
+		t.Fatal(unique)
+	}
+	if out := send(3, "r", M{"custom_id": "timer:add-open:unknown"}); out["type"] != 4 {
+		t.Fatal(out)
 	}
 	// Explicit overrides and dates are passed through to the timer service.
 	e, _ := c.Resolve("zloty klucz", "key")

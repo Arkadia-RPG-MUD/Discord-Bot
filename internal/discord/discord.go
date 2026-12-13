@@ -155,6 +155,13 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		if i.Data.CustomID == "timer:add-search" {
 			return addSearchModal()
 		}
+		if id, ok := strings.CutPrefix(i.Data.CustomID, "timer:add-open:"); ok {
+			entry, err := h.addEntry(ctx, id)
+			if err != nil {
+				return msg(err.Error())
+			}
+			return addDetailsModal(entry)
+		}
 		if i.Data.CustomID == "timer:add-pick" {
 			if len(i.Data.Values) != 1 {
 				return msg("Wybierz jeden przedmiot.")

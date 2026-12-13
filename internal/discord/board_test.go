@@ -82,7 +82,7 @@ func TestBoardSingleMessage(t *testing.T) {
 	}
 	syncBoard()
 	syncBoard()
-	if posts != 1 || patches != 0 || !strings.HasSuffix(b.Link(), "/456") {
+	if posts != 1 || patches != 0 || !strings.HasSuffix(b.Link(), "/456") || !strings.Contains(last, "timer:add-search") {
 		t.Fatal(posts, patches, b.Link())
 	}
 	now = now.Add(time.Hour)

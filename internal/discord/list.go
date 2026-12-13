@@ -102,6 +102,9 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	}{{"Poprzednia", max(0, page-1), page == 0}, {"Odśwież", page, false}, {"Następna", min(pages-1, page+1), page == pages-1}} {
 		buttons = append(buttons, M{"type": 2, "style": 2, "label": x.label, "custom_id": fmt.Sprintf("timer:nav:%s:%d:%d", kind, x.page, len(buttons)), "disabled": x.disabled})
 	}
+	if kind != "archive" {
+		buttons = append(buttons, M{"type": 2, "style": 1, "label": "Dodaj", "custom_id": "timer:add-search"})
+	}
 	rows = append(rows, M{"type": 1, "components": buttons})
 	// Embed permits 4096 characters and keeps Markdown links clickable. No code block.
 	data := M{"content": "Ostatnie odświeżenie <t:" + fmt.Sprint(time.Now().Unix()) + ":R>", "embeds": []M{{"description": b.String()}}, "components": rows, "allowed_mentions": M{"parse": []string{}}}

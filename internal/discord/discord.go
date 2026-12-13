@@ -152,6 +152,19 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 			return M{"type": 8, "data": M{"choices": choices}}
 		}
 	case 3:
+		if i.Data.CustomID == "timer:add-search" {
+			return addSearchModal()
+		}
+		if i.Data.CustomID == "timer:add-pick" {
+			if len(i.Data.Values) != 1 {
+				return msg("Wybierz jeden przedmiot.")
+			}
+			entry, err := h.addEntry(ctx, i.Data.Values[0])
+			if err != nil {
+				return msg(err.Error())
+			}
+			return addDetailsModal(entry)
+		}
 		parts := strings.Split(i.Data.CustomID, ":")
 		if len(parts) == 4 && parts[0] == "timer" && parts[1] == "keys" {
 			page, e := strconv.Atoi(parts[2])
@@ -223,6 +236,12 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		}
 		update = true
 	case 5:
+		if i.Data.CustomID == "timer:add-query" {
+			return h.addResults(ctx, modalValues(i)["query"])
+		}
+		if id, ok := strings.CutPrefix(i.Data.CustomID, "timer:add-save:"); ok {
+			return h.saveAdded(ctx, i, id)
+		}
 		parts := strings.Split(i.Data.CustomID, ":")
 		if (len(parts) != 4 || parts[1] != "save") && (len(parts) != 6 || parts[1] != "save-list") {
 			return msg("Nieznany formularz")

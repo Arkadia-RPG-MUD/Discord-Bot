@@ -106,6 +106,16 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 			return nil, errors.New("katalog niedostępny")
 		}
 		return s.Catalog.Search("", "key", 10000), nil
+	case "catalog-search":
+		if s.Catalog == nil {
+			return nil, errors.New("katalog niedostępny")
+		}
+		return s.Catalog.SearchForAdd(p["name"], 26), nil
+	case "catalog-entry":
+		if s.Catalog == nil {
+			return nil, errors.New("katalog niedostępny")
+		}
+		return s.Catalog.ByID(p["id"])
 	case "check":
 		if s.Catalog == nil {
 			return nil, errors.New("katalog niedostępny")

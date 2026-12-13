@@ -87,6 +87,41 @@ func (c *Catalog) Search(q, kind string, limit int) []Entry {
 	}
 	return out
 }
+
+// ID is a stable compact identifier for a catalog entry, suitable for Discord components.
+func (e Entry) ID() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(e.Kind+"\x00"+e.Name)))
+}
+
+func (c *Catalog) ByID(id string) (Entry, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, e := range c.Entries {
+		if e.ID() == id {
+			return e, nil
+		}
+	}
+	return Entry{}, fmt.Errorf("przedmiot nie jest już dostępny w katalogu; wyszukaj ponownie")
+}
+
+// SearchForAdd prioritizes names beginning with the query, then other matches.
+func (c *Catalog) SearchForAdd(q string, limit int) []Entry {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	q = Normalize(q)
+	prefix, other := []Entry{}, []Entry{}
+	for _, e := range c.Entries {
+		n := Normalize(e.Name)
+		if strings.HasPrefix(n, q) {
+			prefix = append(prefix, e)
+		} else if strings.Contains(n, q) {
+			other = append(other, e)
+		}
+	}
+	out := append(prefix, other...)
+	return out[:min(limit, len(out))]
+}
+
 func (c *Catalog) Resolve(name, kind string) (Entry, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

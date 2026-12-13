@@ -1,4 +1,4 @@
-# Arkadia Bot — framework gildii v0.6
+# Arkadia Bot — framework gildii v0.6.1
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
 
@@ -251,3 +251,11 @@ Dokumentacja zewnętrzna: https://github.com/tjurczyk/arkadia · https://wiki.mu
 ### v0.5.1 — Region klucza
 
 W formularzu WWW region jest listą wyboru: Ishtar lub Imperium. Pusta wartość oznacza region nieustalony. Istniejąca wartość historyczna (np. Imperium/Ishtar) może pozostać bez zmian, ale nie można przypisać jej nowemu rekordowi. Walidacja działa także po stronie Go. Nie ma migracji katalogu ani zmian w Discordzie lub Mudlecie.
+
+## v0.6.1 – Dodawanie bezpośrednio ze wspólnej wiadomości Discord
+
+Przycisk **Dodaj** jest widoczny na wszystkich stronach aktywnego rejestru (także gdy jest pusty). Nie pojawia się w archiwum. Kliknięcie otwiera formularz wyszukiwania po początku lub fragmencie nazwy klucza/magii, bez rozróżniania wielkości liter i polskich znaków. Puste pole pokazuje do 25 pierwszych dopasowań. Wyniki są prywatne (ephemeral), z listą maksymalnie 25 pozycji i przyciskiem „Szukaj ponownie”. Początki nazw są preferowane; przy większej liczbie wyników trzeba zawęzić zapytanie. Discord nie udostępnia dynamicznego autocomplete dla tekstowego pola modalnego; istniejące `/bot timer add name:` zachowuje autocomplete podczas pisania.
+
+Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Publiczny rejestr aktualizuje dotychczasowy Board Worker, bez tworzenia kolejnej tabeli. Każdy etap podlega dotychczasowej autoryzacji serwera, kanału i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
+
+Aktualizacja z v0.6 wymaga wyłącznie przebudowania i restartu Go. Nie wymaga zmian `.env`, migracji danych, ponownej rejestracji slash commands ani podmiany Mudleta. Zachować plik stanu wiadomości Discord i pliki danych. Testy obejmują symulowane interakcje oraz istniejący mechanizm synchronizacji rejestru; test na żywym Discordzie pozostaje do wykonania.

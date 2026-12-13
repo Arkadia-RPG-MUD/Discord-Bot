@@ -93,8 +93,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func msg(s string) M {
 	return M{"type": 4, "data": M{"content": s, "flags": 64, "allowed_mentions": M{"parse": []string{}}}}
 }
+
+// Command authorization is guild-wide. Channel is only a publication destination.
 func (h Handler) authorized(i Interaction) bool {
-	if i.Guild != h.Guild || h.Guild == "" || i.Member.User.ID == "" || (h.Channel != "" && i.Channel != h.Channel) {
+	if i.Guild != h.Guild || h.Guild == "" || i.Member.User.ID == "" {
 		return false
 	}
 	for _, role := range i.Member.Roles {
@@ -303,7 +305,10 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	}
 	switch x := v.(type) {
 	case timer.View:
-		return h.card(x, update, h.Board == nil && h.PublicCards && h.Channel != "")
+		// Interaction responses cannot be published in a different channel.
+		// With a shared board, only its worker publishes; legacy public cards
+		// are allowed only when invoked in the configured output channel.
+		return h.card(x, update, h.Board == nil && h.PublicCards && h.Channel != "" && i.Channel == h.Channel)
 	case []catalog.Entry:
 		if len(x) == 0 {
 			return msg("Brak dopasowań w katalogu.")

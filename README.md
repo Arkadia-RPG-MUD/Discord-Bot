@@ -1,4 +1,4 @@
-# Arkadia Bot — framework gildii v0.6.2
+# Arkadia Bot — framework gildii v0.6.3
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
 
@@ -157,7 +157,7 @@ Lista Discorda ma po 5 pozycji na stronie, wybór rekordu do edycji z menu, przy
 
 Przykład: `/bot timer add name:azurowy kościstobiały amulet allies:AL, OS`. Wpisujesz wartości do odpowiednich pól Discorda. Przyciski **Edytuj**, **Odśwież**, **Usuń** dostępne na karcie. W formularzu możesz też zmienić nazwę (na znaną w katalogu tego samego typu) i usunąć sojuszników przez wyczyszczenie pola. Przyciski modyfikują tylko rejestr, nie wysyłają komend do gry.
 
-Gdy `DISCORD_BOARD_ENABLED=true`, jedna wspólna lista jest publiczna w kanale, a pozostałe odpowiedzi prywatne. Gdy board jest wyłączony, `DISCORD_PUBLIC_CARDS=true` pozwala publikować karty w ustawionym kanale. Role i kanał kontrolują dostęp do mutacji. Odczyt wszystkich danych nie jest rozdzielony per sojusznik.
+Gdy `DISCORD_BOARD_ENABLED=true`, jedna wspólna lista jest publiczna w kanale, a pozostałe odpowiedzi prywatne. Gdy board jest wyłączony, `DISCORD_PUBLIC_CARDS=true` pozwala publikować karty w ustawionym kanale. Role i ID serwera kontrolują dostęp do komend i mutacji, niezależnie od kanału. Odczyt wszystkich danych nie jest rozdzielony per sojusznik.
 
 ## 3. Mudlet
 
@@ -256,10 +256,19 @@ W formularzu WWW region jest listą wyboru: Ishtar lub Imperium. Pusta wartość
 
 Przycisk **Dodaj** jest widoczny na wszystkich stronach aktywnego rejestru (także gdy jest pusty). Nie pojawia się w archiwum. Kliknięcie otwiera formularz wyszukiwania po początku lub fragmencie nazwy klucza/magii, bez rozróżniania wielkości liter i polskich znaków. Puste pole pokazuje do 25 pierwszych dopasowań. Wyniki są prywatne (ephemeral), z listą maksymalnie 25 pozycji i przyciskiem „Szukaj ponownie”. Początki nazw są preferowane; przy większej liczbie wyników trzeba zawęzić zapytanie. Discord nie udostępnia dynamicznego autocomplete dla tekstowego pola modalnego; istniejące `/bot timer add name:` zachowuje autocomplete podczas pisania.
 
-Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Publiczny rejestr aktualizuje dotychczasowy Board Worker, bez tworzenia kolejnej tabeli. Każdy etap podlega dotychczasowej autoryzacji serwera, kanału i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
+Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Publiczny rejestr aktualizuje dotychczasowy Board Worker, bez tworzenia kolejnej tabeli. Każdy etap podlega autoryzacji serwera i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
 
 Aktualizacja z v0.6 wymaga wyłącznie przebudowania i restartu Go. Nie wymaga zmian `.env`, migracji danych, ponownej rejestracji slash commands ani podmiany Mudleta. Zachować plik stanu wiadomości Discord i pliki danych. Testy obejmują symulowane interakcje oraz istniejący mechanizm synchronizacji rejestru; test na żywym Discordzie pozostaje do wykonania.
 
 ## v0.6.2 – Jednoznaczny wynik wyszukiwania
 
 Jeśli katalog zwraca dokładnie jeden wynik (klucz lub magię), bot pokazuje nazwę i przycisk **Dodaj**, który otwiera istniejący formularz szczegółów bez wyboru z listy. Przy wielu wynikach nadal wyświetla listę; przy braku wyników pozostaje możliwość ponownego wyszukiwania. Discord nie zezwala na otwarcie kolejnego modala bezpośrednio z MODAL_SUBMIT (https://docs.discord.com/developers/interactions/receiving-and-responding), dlatego potrzebne jest jedno kliknięcie. Nie następuje automatyczny zapis przedmiotu. Autoryzacja i prywatność pozostają bez zmian. Aktualizacja wymaga tylko przebudowania i restartu Go; bez zmian konfiguracji, danych, Mudleta i rejestracji komend.
+
+
+## v0.6.3 – Komendy na całym serwerze, publikacja na dedykowanych kanałach
+
+`DISCORD_GUILD_ID` i `DISCORD_ROLE_IDS` kontrolują dostęp do `/bot` (w tym autocomplete, przyciski i formularze). Wystarczy jedna z podanych ról. Komendy działają na dowolnym kanale tego serwera, o ile Discord pozwala tam używać komend aplikacji. Inne serwery i DM pozostają niedozwolone. `DISCORD_CHANNEL_ID` określa wyłącznie kanał wspólnego rejestru; `DISCORD_REMINDER_CHANNEL_ID` nadal określa kanał alarmów.
+
+Przy `DISCORD_BOARD_ENABLED=true` odpowiedzi na komendy są prywatne (ephemeral), `/bot timer list` zwraca link do wspólnego rejestru, a Board Worker aktualizuje jedną istniejącą publiczną wiadomość. Alarmy pozostają na dedykowanym kanale. Publiczna nawigacja wspólnego rejestru nadal jest dostępna dla osób widzących tę konkretną wiadomość; modyfikacje wymagają roli. W trybie starszych kart (board wyłączony, `DISCORD_PUBLIC_CARDS=true`) publiczne karty mogą pojawiać się tylko na `DISCORD_CHANNEL_ID`, poza nim odpowiedzi są prywatne. Nie tworzymy dodatkowych publicznych kart na innych kanałach.
+
+Nie zmieniono struktury komend ani formatu konfiguracji. Wystarczy przebudować i zrestartować aplikację. W razie braku komendy na danym kanale sprawdź ustawienia Discorda: Server Settings → Integrations → Arkadia Bot oraz uprawnienie Use Application Commands na kanale.

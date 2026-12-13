@@ -134,3 +134,84 @@ func TestListEditingAndPagination(t *testing.T) {
 		t.Fatal(del)
 	}
 }
+
+func TestGuildWideCommandsAndOutputRouting(t *testing.T) {
+	ctx := context.Background()
+	r := core.New()
+	s, err := timer.Open(filepath.Join(t.TempDir(), "db.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Register(&timer.Service{Store: s, Catalog: c, Config: timer.Config{Guild: "WKS", KeyHours: 120, MagicHours: 120, Zone: time.UTC}, Now: time.Now})
+	b := NewBoard(r, "g", "board", "test", "")
+	b.state = boardState{Channel: "board", ID: "456"}
+	b.publishLink()
+	h := Handler{Board: b, Router: r, Guild: "g", Channel: "board", Roles: map[string]bool{"r1": true, "r2": true}, Zone: time.UTC, PublicCards: true}
+	slash := func(cmd string, options ...M) M {
+		return M{"name": "bot", "options": []M{{"name": "timer", "options": []M{{"name": cmd, "options": options}}}}}
+	}
+	send := func(typ int, guild, channel, role string, data M) M {
+		t.Helper()
+		raw, _ := json.Marshal(M{"type": typ, "guild_id": guild, "channel_id": channel, "member": M{"roles": []string{role}, "user": M{"id": "u"}}, "data": data})
+		var i Interaction
+		if err := json.Unmarshal(raw, &i); err != nil {
+			t.Fatal(err)
+		}
+		return h.handle(ctx, i)
+	}
+	add := slash("add", M{"name": "name", "value": "zloty klucz"})
+	for _, bad := range []struct{ g, ch, r string }{{"other", "general", "r1"}, {"", "general", "r1"}, {"g", "general", "wrong"}} {
+		out := send(2, bad.g, bad.ch, bad.r, add)
+		if len(s.List()) != 0 || out["data"].(M)["content"] != "Brak uprawnień do rejestru gildii." {
+			t.Fatal(out)
+		}
+	}
+	for _, ch := range []string{"general", "board", "reminders"} {
+		out := send(2, "g", ch, "r2", add)
+		if out["type"] != 4 || out["data"].(M)["flags"] != 64 {
+			t.Fatal(out)
+		}
+	}
+	if len(s.List()) != 3 {
+		t.Fatal(s.List())
+	}
+	out := send(2, "g", "general", "r1", slash("list"))
+	if out["data"].(M)["flags"] != 64 || !strings.Contains(out["data"].(M)["content"].(string), b.Link()) {
+		t.Fatal(out)
+	}
+	out = send(4, "g", "general", "r1", slash("add", M{"name": "name", "value": "zloty klucz", "focused": true}))
+	if out["type"] != 8 || len(out["data"].(M)["choices"].([]M)) == 0 {
+		t.Fatal(out)
+	}
+	out = send(4, "g", "general", "wrong", slash("add", M{"name": "name", "value": "zloty klucz", "focused": true}))
+	if out["type"] != 8 || len(out["data"].(M)["choices"].([]M)) != 0 {
+		t.Fatal(out)
+	}
+	id := s.List()[0].ID
+	out = send(2, "g", "general", "r1", slash("show", M{"name": "id", "value": id}))
+	if out["data"].(M)["flags"] != 64 {
+		t.Fatal(out)
+	}
+	out = send(3, "g", "general", "r1", M{"custom_id": "timer:edit:" + id + ":1"})
+	if out["type"] != 9 {
+		t.Fatal(out)
+	}
+	out = send(5, "g", "general", "r1", M{"custom_id": "timer:save:" + id + ":1", "components": []M{{"type": 18, "component": M{"custom_id": "hours", "value": "144"}}}})
+	if out["type"] != 7 {
+		t.Fatal(out)
+	}
+	// The old public-card mode never publishes in an arbitrary command channel.
+	h.Board = nil
+	out = send(2, "g", "general", "r1", slash("show", M{"name": "id", "value": id}))
+	if out["data"].(M)["flags"] != 64 {
+		t.Fatal(out)
+	}
+	out = send(2, "g", "board", "r1", slash("show", M{"name": "id", "value": id}))
+	if _, ok := out["data"].(M)["flags"]; ok {
+		t.Fatal(out)
+	}
+}

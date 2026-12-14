@@ -2,6 +2,7 @@
 package radar
 
 import (
+	"arkadia-bot/internal/accounts"
 	"arkadia-bot/internal/buildinfo"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -45,6 +46,8 @@ type session struct {
 	Player *Player
 }
 type Config struct {
+	AccountActive                                                              func(string, string) bool
+	AccountMode                                                                bool
 	MapFile, PlayersFile, ViewerUser, ViewerPassword, AdminUser, AdminPassword string
 	TTL                                                                        time.Duration
 	AutoUpdate                                                                 bool
@@ -78,26 +81,28 @@ func readJSON(path string, limit int64, dst any) error {
 	return json.Unmarshal(b, dst)
 }
 func Open(c Config) (*Service, error) {
-	if c.TTL < 20*time.Second || c.TTL > 10*time.Minute || c.ViewerUser == "" || len(c.ViewerPassword) < 16 || c.ViewerUser == c.AdminUser || c.ViewerPassword == c.AdminPassword {
+	if c.TTL < 20*time.Second || c.TTL > 10*time.Minute || (!c.AccountMode && (c.ViewerUser == "" || len(c.ViewerPassword) < 16 || c.ViewerUser == c.AdminUser || c.ViewerPassword == c.AdminPassword)) {
 		return nil, fmt.Errorf("radar: distinct viewer credentials (password >=16) and TTL 20–600s required")
 	}
 	s := &Service{cfg: c, credentials: map[[32]byte]string{}, sessions: map[string]session{}, now: time.Now}
-	var players map[string]string
-	if e := readJSON(c.PlayersFile, 1<<20, &players); e != nil {
-		return nil, fmt.Errorf("radar players: %w", e)
-	}
-	if len(players) == 0 || len(players) > 500 {
-		return nil, fmt.Errorf("radar: configure 1–500 players")
-	}
-	for name, token := range players {
-		if strings.TrimSpace(name) != name || name == "" || len(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || token == c.ViewerPassword || token == c.AdminPassword {
-			return nil, fmt.Errorf("radar: invalid player name or token")
+	if !c.AccountMode {
+		var players map[string]string
+		if e := readJSON(c.PlayersFile, 1<<20, &players); e != nil {
+			return nil, fmt.Errorf("radar players: %w", e)
 		}
-		h := sha256.Sum256([]byte(token))
-		if _, ok := s.credentials[h]; ok {
-			return nil, fmt.Errorf("radar: duplicate token")
+		if len(players) == 0 || len(players) > 500 {
+			return nil, fmt.Errorf("radar: configure 1–500 players")
 		}
-		s.credentials[h] = name
+		for name, token := range players {
+			if strings.TrimSpace(name) != name || name == "" || len(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || token == c.ViewerPassword || token == c.AdminPassword {
+				return nil, fmt.Errorf("radar: invalid player name or token")
+			}
+			h := sha256.Sum256([]byte(token))
+			if _, ok := s.credentials[h]; ok {
+				return nil, fmt.Errorf("radar: duplicate token")
+			}
+			s.credentials[h] = name
+		}
 	}
 	if c.VendorDir == "" {
 		s.cfg.VendorDir = "vendor/radar"
@@ -121,6 +126,9 @@ func (s *Service) Summary() string {
 	version := "not loaded"
 	if s.source != nil {
 		version = s.source.Tag
+	}
+	if s.cfg.AccountMode {
+		return fmt.Sprintf("account-managed players; TTL %s; DAT map %s", s.cfg.TTL, version)
 	}
 	return fmt.Sprintf("%d configured players; TTL %s; DAT map %s", len(s.credentials), s.cfg.TTL, version)
 }
@@ -168,6 +176,12 @@ func (s *Service) position(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	name, exists := s.credentials[sha256.Sum256([]byte(token))]
+	if s.cfg.AccountMode {
+		u, valid := accounts.Principal(r)
+		ok = valid
+		exists = valid && u.Can("map")
+		name = u.Name
+	}
 	if !ok || !exists {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -211,7 +225,7 @@ func (s *Service) snapshot() []Player {
 	out := []Player{}
 	for name, v := range s.sessions {
 		if v.Player != nil {
-			if now.Sub(v.Player.Updated) < s.cfg.TTL {
+			if now.Sub(v.Player.Updated) < s.cfg.TTL && (s.cfg.AccountActive == nil || s.cfg.AccountActive(name, "map")) {
 				out = append(out, *v.Player)
 			} else {
 				v.Player = nil
@@ -228,12 +242,17 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	u, p, ok := r.BasicAuth()
 	admin := ok && s.isAdmin(u, p)
+	principal, accountOK := accounts.Principal(r)
+	if s.cfg.AccountMode {
+		admin = accountOK && principal.Admin
+		ok = accountOK && principal.Can("map")
+	}
 	if r.URL.Path == "/radar/admin" && !admin {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia map administration"`)
 		http.Error(w, "administrator required", 401)
 		return
 	}
-	if !ok || !((eq(u, s.cfg.ViewerUser) && eq(p, s.cfg.ViewerPassword)) || admin) {
+	if !ok || (!s.cfg.AccountMode && !((eq(u, s.cfg.ViewerUser) && eq(p, s.cfg.ViewerPassword)) || admin)) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia radar"`)
 		http.Error(w, "unauthorized", 401)
 		return
@@ -250,6 +269,8 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 		updateHidden, linkHidden := "hidden", ""
 		if admin {
 			updateHidden, linkHidden = "", "hidden"
+		} else if s.cfg.AccountMode {
+			linkHidden = "hidden"
 		}
 		html = strings.ReplaceAll(html, "__UPDATE_HIDDEN__", updateHidden)
 		html = strings.ReplaceAll(html, "__ADMIN_LINK_HIDDEN__", linkHidden)

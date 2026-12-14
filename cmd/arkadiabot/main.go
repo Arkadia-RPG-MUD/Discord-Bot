@@ -1,10 +1,12 @@
 package main
 
 import (
+	"arkadia-bot/internal/accounts"
 	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/discord"
+	"arkadia-bot/internal/mobs"
 	"arkadia-bot/internal/radar"
 	"arkadia-bot/internal/timer"
 	"arkadia-bot/internal/webui"
@@ -55,10 +57,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	pass, token := os.Getenv("WEB_PASSWORD"), os.Getenv("API_TOKEN")
-	if len(pass) < 16 || len(token) < 24 || pass == token {
-		log.Fatal("Ustaw różne WEB_PASSWORD (min. 16) i API_TOKEN (min. 24 znaki)")
-	}
+	pass := os.Getenv("WEB_PASSWORD")
 	guild := env("APP_GUILD", "OHM")
 	store, e := timer.Open(env("DATA_FILE", "data/timers.json"))
 	if e != nil {
@@ -113,6 +112,22 @@ func main() {
 	if e != nil {
 		log.Fatal("RADAR_ENABLED: expected true or false")
 	}
+	mobEnabled, err := strconv.ParseBool(env("MOB_ENABLED", "true"))
+	if err != nil {
+		log.Fatal("MOB_ENABLED: true/false")
+	}
+	accountStore, err := accounts.Open(env("ACCOUNTS_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "accounts.json")), env("WEB_USER", "admin"), pass, map[string]bool{"timer": true, "map": radarEnabled, "mob": mobEnabled}, true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if mobEnabled {
+		ms, err := mobs.Open(env("MOB_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "mobs.json")))
+		if err != nil {
+			log.Fatal(err)
+		}
+		ms.Register(mux)
+		log.Print("Mob Tracker enabled")
+	}
 	if radarEnabled {
 		ttl, err := strconv.Atoi(env("RADAR_TTL_SECONDS", "90"))
 		if err != nil || ttl < 20 || ttl > 600 {
@@ -122,7 +137,7 @@ func main() {
 		if err != nil {
 			log.Fatal("RADAR_MAP_AUTO_UPDATE: expected true or false")
 		}
-		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/map_master3.dat"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, VendorDir: env("RADAR_VENDOR_DIR", "vendor/radar")})
+		rs, err := radar.Open(radar.Config{AccountMode: true, AccountActive: accountStore.NameAllowed, MapFile: env("RADAR_MAP_FILE", "data/map_master3.dat"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, VendorDir: env("RADAR_VENDOR_DIR", "vendor/radar")})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -133,7 +148,7 @@ func main() {
 		log.Print("Radar disabled: set RADAR_ENABLED=true in the service environment")
 		radar.RegisterDisabled(mux)
 	}
-	webui.Handler{RadarEnabled: radarEnabled, Router: router, Catalog: cat, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
+	webui.Handler{RadarEnabled: radarEnabled, Router: router, Catalog: cat, User: env("WEB_USER", "admin"), Password: pass, Accounts: accountStore, Guild: guild, Zone: zone}.Register(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Arkadia-Version", buildinfo.Version())
 		w.Header().Set("Cache-Control", "no-store")
@@ -171,7 +186,7 @@ func main() {
 			}
 			board = discord.NewBoard(router, g, ch, os.Getenv("DISCORD_BOT_TOKEN"), env("DISCORD_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".discord-board.json"))
 		}
-		mux.Handle("/discord/interactions", discord.Handler{Board: board, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
+		mux.Handle("/discord/interactions", discord.Handler{Board: board, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, AccountAllowed: accountStore.DiscordAllowed, Zone: zone, PublicCards: public})
 	}
 	var reminders *discord.ReminderWorker
 	if ch := strings.TrimSpace(os.Getenv("DISCORD_REMINDER_CHANNEL_ID")); ch != "" && env("REMINDER_ENABLED", "true") == "true" {
@@ -200,7 +215,7 @@ func main() {
 		}
 		reminders = discord.NewReminderWorker(store, discord.ReminderConfig{Channel: ch, Token: os.Getenv("DISCORD_BOT_TOKEN"), Path: env("REMINDER_STATE_FILE", env("DATA_FILE", "data/timers.json")+".reminders.json"), Hours: hs, Kinds: kinds, Zone: zone, QuietStart: qs, QuietEnd: qe})
 	}
-	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: accountStore.Wrap(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if radarService != nil && radarService.AutoUpdateEnabled() {

@@ -62,6 +62,7 @@ type Handler struct {
 	Roles          map[string]bool
 	Zone           *time.Location
 	PublicCards    bool
+	AccountAllowed func(string, string) bool
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,15 @@ func (h Handler) authorized(i Interaction) bool {
 	if i.Guild != h.Guild || h.Guild == "" || i.Member.User.ID == "" {
 		return false
 	}
+	if h.AccountAllowed != nil {
+		module := "timer"
+		if (i.Type == 2 || i.Type == 4) && len(i.Data.Options) == 1 {
+			module = i.Data.Options[0].Name
+		}
+		if !h.AccountAllowed(i.Member.User.ID, module) {
+			return false
+		}
+	}
 	for _, role := range i.Member.Roles {
 		if h.Roles[role] {
 			return true
@@ -110,7 +120,7 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	if i.Type == 1 {
 		return M{"type": 1}
 	}
-	if !h.authorized(i) && !h.boardReadOnly(i) {
+	if !h.authorized(i) && (h.AccountAllowed != nil || !h.boardReadOnly(i)) {
 		if i.Type == 4 {
 			return M{"type": 8, "data": M{"choices": []M{}}}
 		}

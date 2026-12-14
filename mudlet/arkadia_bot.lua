@@ -3,7 +3,7 @@
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.7.1"
+ArkadiaBot.version = "0.8.0"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -67,6 +67,10 @@ function ArkadiaBot.command(module, command, raw)
   if module == "info" and command == "version" then
     out("\n[bot] Mudlet script v" .. ArkadiaBot.version .. "\n")
     ArkadiaBot.request("info", "version", {})
+    return
+  end
+  if module == "mob" then
+    if ArkadiaMob then ArkadiaMob.command(command,raw or "") else echo("\n[bot] Nieznana komenda.\n") end
     return
   end
   if module == "map" then

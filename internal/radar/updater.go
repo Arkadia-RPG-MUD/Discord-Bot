@@ -1,6 +1,7 @@
 package radar
 
 import (
+	"arkadia-bot/internal/accounts"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -353,7 +354,12 @@ func (s *Service) updateHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, p, ok := r.BasicAuth()
-	if !ok || !s.isAdmin(u, p) {
+	admin := ok && s.isAdmin(u, p)
+	if s.cfg.AccountMode {
+		a, valid := accounts.Principal(r)
+		admin = valid && a.Admin && a.Can("map")
+	}
+	if !admin {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia map administration"`)
 		http.Error(w, "administrator required", 401)
 		return

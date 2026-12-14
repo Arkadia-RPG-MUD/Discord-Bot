@@ -1,6 +1,42 @@
-# Arkadia Bot — framework gildii v0.7.3
+# Arkadia Bot — framework gildii v0.8.0
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.8.0 — konta, uprawnienia i Mob Tracker (zmiana wymagająca migracji)
+
+**Przeczytaj przed wdrożeniem.** W wersji 0.8.0 uwierzytelnianie WWW i API jest wspólne dla wszystkich modułów. Poniższe starsze instrukcje dotyczące `API_TOKEN`, `RADAR_VIEW_USER`, `RADAR_VIEW_PASSWORD`, `RADAR_PLAYERS_FILE` i HTTP Basic Auth są historyczne i nie obowiązują w nowej wersji. Nie usuwaj istniejących danych timerów, kluczy, mapy, stanu wiadomości i przypomnień.
+
+### Migracja na Ubuntu
+
+1. Zrób kopię `.env` i całego `data/` przy zatrzymanym bocie, przechowuj ją prywatnie (zawiera sekrety). Wdróż kod v0.8.0. Nie nadpisuj katalogu kluczy.
+2. W `.env` pozostaw dotychczasowe `WEB_USER` i `WEB_PASSWORD` (minimum 16 znaków). Przy pierwszym uruchomieniu zostanie z nich utworzone pierwsze konto administratora. Przy następnych startach hasło pochodzi wyłącznie z pliku kont, a nie `.env`.
+3. Opcjonalnie dopisz `ACCOUNTS_FILE=data/accounts.json`, `MOB_FILE=data/mobs.json`, `MOB_ENABLED=true` (domyślnie true; domyślne ścieżki są obok `DATA_FILE`). Katalog musi być zapisywalny przez usługę systemd. Własne pliki kont i mobów zawsze poza Gitem.
+4. Zbuduj (`go test ./...`, `go vet ./...`, `make build OUTPUT=arkadiabot.new`), zatrzymaj usługę, podmień binarkę i uruchom. Zaloguj się przez **HTTPS** pod `/login`. Cookie sesji jest Secure, HttpOnly, SameSite=Strict; po HTTP w normalnej przeglądarce logowanie nie będzie trwałe. Reverse proxy musi przekazywać Host i całe ścieżki aplikacji.
+5. W `/admin` przypisz swojemu kontu Discord User ID i utwórz konta członków, nadaj im moduły oraz (jeśli używają Discorda) przypisz ich Discord User ID. Użytkownik dostaje hasło początkowe i może je zmienić w `/account`. Nie ma samodzielnej rejestracji.
+6. Każdy użytkownik generuje token w `/account` (lub administrator w `/admin`). Warto mieć osobny token na każde urządzenie. Wklej go do `ArkadiaBot.token`, `ArkadiaRadar.token` i `ArkadiaMob.token` (lub pozwól Mob Trackerowi użyć tokenu ArkadiaBot). Stare wspólne tokeny i tokeny radar-players.json NIE są akceptowane. Dane z pliku radar-players.json nie są importowane automatycznie; nazwa na radarze to login konta, nie dowolna nazwa zgłoszona przez klienta. Stare klucze w `.env` można po migracji usunąć.
+7. Sprawdź dostęp na Discordzie. Nadal obowiązują `DISCORD_GUILD_ID`, `DISCORD_ROLE_IDS`; wymagane jest również powiązanie Discord User ID i dostęp do `timer`. Nie trzeba rejestrować slash commands ponownie. Publiczne wiadomości rejestru i przypomnień nadal widzi każdy z dostępem do odpowiednich kanałów Discord — ustaw uprawnienia View Channel zgodnie z polityką dostępu do modułu. Bot nie może ukryć istniejących wiadomości/definicji komend per konto WWW.
+8. Zaktualizuj `mudlet/arkadia_bot.lua`, dodaj `mudlet/arkadia_mob.lua`, wyłącz poprzedni tracker i jego aliasy. Radar Lua nie wymaga zmiany kodu, jedynie tokenu. Hasło do WWW, token API i token bota Discord to różne sekrety.
+
+### WWW i API
+
+`/` menu modułów widocznych dla danego konta; `/timer` timery i katalog kluczy; `/radar` mapa; `/mobs` katalog mobów; `/account` własne konto, zmiana hasła, generowanie/unieważnianie tokenów; `/admin` administracja kontami, uprawnieniami i tokenami; `/admin/mobs` zarządzanie lokalizacjami i regułami.
+
+Odmowa dostępu do modułu dla zalogowanego użytkownika zwraca 404; brak prawdziwego tokenu dla API zwraca 401. Token dziedziczy aktualne uprawnienia konta na każdym żądaniu. Hasła są zapisywane jako PBKDF2-HMAC-SHA256 (600000 iteracji, losowa sól), tokeny jako SHA-256 losowego 256-bitowego sekretu; sekret wyświetlany tylko przy generowaniu. Sesje przechowywane są w RAM, wygasają po 12 h lub restarcie. Zmiana własnego hasła kończy sesje, lecz nie unieważnia indywidualnych tokenów; reset przez administratora i wyłączenie konta unieważniają tokeny. Formularze mają kontrolę pochodzenia i CSRF. Administrator ma wszystkie włączone moduły. Pierwsze konto admina nie może zostać wyłączone w WWW. Kopia accounts.json jest niezbędna dla odzyskania kont; zmiana WEB_PASSWORD po bootstrapie nie resetuje hasła.
+
+### Mob Tracker
+
+Katalog `mobs.json` zawiera jedynie reguły i wspólne lokacje (rodzaj + ID, przykładowy opis i region). Nie zapisuje nazw obserwatorów, godzin odwiedzin, historii ruchu ani ostatnich wizyt. Dane są agregowane po rodzaju i lokacji. Znana lokacja nie oznacza, że mob jest teraz obecny. Reguła word dopasowuje całe słowo, exact pełny opis; exact ma pierwszeństwo. Startowe reguły przepisane z aktywnych wpisów starego skryptu; `pukacz` pozostaje wyłączony. Administrator może dodawać/zmieniać reguły, dodawać lub poprawiać lokacje, kasować pojedyncze wpisy lub wszystkie (potwierdzenie CLEAR). Zmiana wersji katalogu odrzuca spóźnione raporty. Nowe wykrycia mogą ponownie utworzyć skasowane lokacje; aby zapobiec ponownemu zbieraniu, usuń regułę.
+
+Mudlet: konfiguracja URL `/api/v1/mob` i osobistego tokenu, opcjonalne dziedziczenie z ArkadiaBot. `/mob_on`, `/mob_off`, `/mob [rodzaj]`, `/mob_sync`, `/mob_mapa on|off`, `/mob_reset` (tylko prywatne wizyty), `/mob_import` (jednorazowy import prywatnych czasów z `mob_targets.lua`). Odpowiedniki `/bot mob on|off|list|sync|map|reset|import`. Lista sortowana rosnąco po odległości mappera; nazwy klikalne (`/idz ID`). Po zmianie lokacji skrypt czeka na nowe GMCP Objects, następnie skanuje obiekty ATEAM. Lokacje i reguły odświeżane co 60 s; nowe wykrycia są wysyłane niezwłocznie, bez prywatnych dat. Katalog jest stronicowany, aby nie przekroczyć ograniczenia długości odpowiedzi Mudleta. Nie ma lokalnej trwałej kopii katalogu; tylko `arkadia_mob_visits.lua` (w profilu) zapisuje ostatnią wizytę dla rodzaju+ID. Baza globalna starego trackera nie jest automatycznie przenoszona na serwer. Tracker startuje wyłączony; po połączeniu `/mob_on`, po rozłączeniu zatrzymuje się. W razie braku dostępu lub błędu pobierania katalog jest ukrywany i skrypt nie wysyła wykryć do czasu poprawnego odświeżenia. Podświetlenia mappera są opcjonalne i mogą kolidować z innymi skryptami podświetlającymi te same pokoje.
+
+- `GET /api/v1/mob/state?section=rules|locations&offset=0` — paginowany katalog, odpowiedź `{revision, items, next}` (`next=-1` kończy).
+- `POST /api/v1/mob/observe` — `{revision,room_id,region,descriptions:[...]}`. Serwer weryfikuje reguły, deduplikuje. Uwierzytelnienie Bearer osobistego tokenu.
+
+Nie dodano komend Mob Trackera na Discordzie: ten moduł używa WWW i Mudleta. Testy integracyjne na rzeczywistym Mudlecie, Discordzie oraz reverse proxy należy wykonać po migracji. Upewnij się, że działanie automatycznego wykrywania pozostaje zgodne z zasadami gry.
+
+---
+
+**Dalsze sekcje dokumentują poprzednie wersje; nowe zasady kont i tokenów powyżej mają pierwszeństwo.**
 
 ## v0.7.0 — radar (moduł Mapa)
 

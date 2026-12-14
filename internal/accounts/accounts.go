@@ -1,0 +1,722 @@
+// Package accounts owns authentication and module authorization for all transports.
+package accounts
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+var Modules = []string{"timer", "map", "mob"}
+var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,48}$`)
+var discordRE = regexp.MustCompile(`^[0-9]{17,20}$`)
+
+const rounds = 600000
+
+type Token struct {
+	ID      string    `json:"id"`
+	Label   string    `json:"label"`
+	Hash    string    `json:"hash"`
+	Created time.Time `json:"created"`
+}
+type User struct {
+	Name         string   `json:"name"`
+	Salt         string   `json:"salt"`
+	PasswordHash string   `json:"password_hash"`
+	Admin        bool     `json:"admin"`
+	Disabled     bool     `json:"disabled"`
+	DiscordID    string   `json:"discord_id,omitempty"`
+	Modules      []string `json:"modules"`
+	Tokens       []Token  `json:"tokens"`
+}
+
+func (u User) Can(module string) bool { return !u.Disabled && u.HasModule(module) }
+func (u User) HasModule(module string) bool {
+	if module == "info" {
+		return true
+	}
+	if u.Admin {
+		for _, m := range Modules {
+			if m == module {
+				return true
+			}
+		}
+	}
+	for _, m := range u.Modules {
+		if m == module {
+			return true
+		}
+	}
+	return false
+}
+
+type loginSession struct {
+	Name  string
+	CSRF  string
+	Until time.Time
+}
+type Store struct {
+	mu       sync.Mutex
+	path     string
+	users    map[string]User
+	sessions map[string]loginSession
+	attempts map[string]attempt
+	enabled  map[string]bool
+	secure   bool
+	slots    chan struct{}
+}
+type attempt struct {
+	Count int
+	Until time.Time
+}
+type contextKey struct{}
+
+func Principal(r *http.Request) (User, bool) {
+	u, ok := r.Context().Value(contextKey{}).(User)
+	return u, ok
+}
+func withUser(r *http.Request, u User) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), contextKey{}, u))
+}
+func random(n int) (string, error) {
+	b := make([]byte, n)
+	_, e := rand.Read(b)
+	return hex.EncodeToString(b), e
+}
+func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+// PBKDF2-HMAC-SHA256, one 32-byte block, 600,000 iterations.
+func derive(password string, salt []byte) string {
+	mac := hmac.New(sha256.New, []byte(password))
+	mac.Write(salt)
+	mac.Write([]byte{0, 0, 0, 1})
+	u := mac.Sum(nil)
+	out := append([]byte(nil), u...)
+	for i := 1; i < rounds; i++ {
+		mac.Reset()
+		mac.Write(u)
+		u = mac.Sum(u[:0])
+		for j := range out {
+			out[j] ^= u[j]
+		}
+	}
+	return hex.EncodeToString(out)
+}
+func setPassword(u *User, p string) error {
+	if len(p) < 16 || len(p) > 256 {
+		return errors.New("Haslo: 16-256 bajtow")
+	}
+	s, e := random(16)
+	if e != nil {
+		return e
+	}
+	b, _ := hex.DecodeString(s)
+	u.Salt = s
+	u.PasswordHash = derive(p, b)
+	return nil
+}
+func verify(u User, p string) bool {
+	if len(p) > 256 {
+		return false
+	}
+	b, e := hex.DecodeString(u.Salt)
+	if e != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(derive(p, b)), []byte(u.PasswordHash)) == 1
+}
+func Open(path, admin, password string, enabled map[string]bool, secure bool) (*Store, error) {
+	s := &Store{path: path, users: map[string]User{}, sessions: map[string]loginSession{}, attempts: map[string]attempt{}, enabled: enabled, secure: secure, slots: make(chan struct{}, 2)}
+	b, e := os.ReadFile(path)
+	if e == nil {
+		if e = json.Unmarshal(b, &s.users); e != nil {
+			return nil, e
+		}
+		n := 0
+		for k, u := range s.users {
+			if k != strings.ToLower(u.Name) || !usernameRE.MatchString(u.Name) || len(u.Salt) != 32 || len(u.PasswordHash) != 64 {
+				return nil, errors.New("invalid accounts file")
+			}
+			if u.Admin && !u.Disabled {
+				n++
+			}
+		}
+		if n == 0 {
+			return nil, errors.New("no active administrator")
+		}
+		return s, nil
+	}
+	if !os.IsNotExist(e) {
+		return nil, e
+	}
+	if !usernameRE.MatchString(admin) {
+		return nil, errors.New("invalid WEB_USER")
+	}
+	u := User{Name: admin, Admin: true}
+	if e = setPassword(&u, password); e != nil {
+		return nil, e
+	}
+	s.users[strings.ToLower(admin)] = u
+	return s, s.save(s.users)
+}
+func AtomicJSON(path string, v any) error {
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return e
+	}
+	f, e := os.CreateTemp(filepath.Dir(path), ".arkadia-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if e = enc.Encode(v); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), path)
+}
+func (s *Store) save(users map[string]User) error { return AtomicJSON(s.path, users) }
+func (s *Store) put(u User) error {
+	next := make(map[string]User, len(s.users)+1)
+	for k, v := range s.users {
+		next[k] = v
+	}
+	next[strings.ToLower(u.Name)] = u
+	if e := s.save(next); e != nil {
+		return e
+	}
+	s.users = next
+	return nil
+}
+func (s *Store) Can(u User, m string) bool { return u.Can(m) && (m == "info" || s.enabled[m]) }
+func (s *Store) NameAllowed(name, module string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[strings.ToLower(name)]
+	return ok && s.Can(u, module)
+}
+func (s *Store) DiscordAllowed(id, module string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" {
+		return false
+	}
+	for _, u := range s.users {
+		if u.DiscordID == id && s.Can(u, module) {
+			return true
+		}
+	}
+	return false
+}
+func (s *Store) Bearer(r *http.Request) (User, bool) {
+	t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(t) != 64 {
+		return User{}, false
+	}
+	h := hash(t)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.Disabled {
+			continue
+		}
+		for _, t := range u.Tokens {
+			if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) == 1 {
+				return u, true
+			}
+		}
+	}
+	return User{}, false
+}
+func (s *Store) session(r *http.Request) (User, loginSession, bool) {
+	c, e := r.Cookie("arkadia_session")
+	if e != nil {
+		return User{}, loginSession{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.sessions[hash(c.Value)]
+	u := s.users[v.Name]
+	if !ok || u.Disabled || !time.Now().Before(v.Until) {
+		return User{}, loginSession{}, false
+	}
+	return u, v, true
+}
+func (s *Store) cookie(w http.ResponseWriter, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: "arkadia_session", Value: value, Path: "/", Secure: s.secure, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+func (s *Store) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" {
+		s.render(w, "Logowanie", loginHTML, nil)
+		return
+	}
+	if !parse(w, r) {
+		return
+	}
+	name := strings.ToLower(r.Form.Get("username"))
+	p := r.Form.Get("password")
+	if !usernameRE.MatchString(name) || len(p) > 256 {
+		http.Error(w, "Nieprawidlowe dane", 401)
+		return
+	}
+	s.mu.Lock()
+	now := time.Now()
+	for k, a := range s.attempts {
+		if now.After(a.Until) {
+			delete(s.attempts, k)
+		}
+	}
+	a := s.attempts[name]
+	if a.Count >= 8 || len(s.attempts) >= 2048 && a.Count == 0 {
+		s.mu.Unlock()
+		http.Error(w, "Sprobuj pozniej", 429)
+		return
+	}
+	if a.Count == 0 {
+		a.Until = now.Add(10 * time.Minute)
+	}
+	a.Count++
+	s.attempts[name] = a
+	u, ok := s.users[name]
+	s.mu.Unlock()
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		http.Error(w, "Sprobuj pozniej", 429)
+		return
+	}
+	valid := verify(u, p)
+	if !ok {
+		derive(p, make([]byte, 16))
+	}
+	if !ok || u.Disabled || !valid {
+		http.Error(w, "Nieprawidlowe dane", 401)
+		return
+	}
+	raw, e := random(32)
+	if e != nil {
+		http.Error(w, "Blad", 500)
+		return
+	}
+	csrf, e := random(32)
+	if e != nil {
+		http.Error(w, "Blad", 500)
+		return
+	}
+	s.mu.Lock()
+	if v := s.users[name]; v.Disabled || v.PasswordHash != u.PasswordHash {
+		s.mu.Unlock()
+		http.Error(w, "Nieprawidlowe dane", 401)
+		return
+	}
+	for k, v := range s.sessions {
+		if now.After(v.Until) {
+			delete(s.sessions, k)
+		}
+	}
+	if len(s.sessions) >= 4096 {
+		s.mu.Unlock()
+		http.Error(w, "Sprobuj pozniej", 429)
+		return
+	}
+	delete(s.attempts, name)
+	s.sessions[hash(raw)] = loginSession{name, csrf, now.Add(12 * time.Hour)}
+	s.mu.Unlock()
+	s.cookie(w, raw, 43200)
+	http.Redirect(w, r, "/", 303)
+}
+func (s *Store) revokeSessions(name string) {
+	for k, v := range s.sessions {
+		if v.Name == strings.ToLower(name) {
+			delete(s.sessions, k)
+		}
+	}
+}
+func (s *Store) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		w.Header().Set("Cache-Control", "no-store")
+		switch p {
+		case "/healthz", "/version", "/discord/interactions":
+			next.ServeHTTP(w, r)
+			return
+		case "/login":
+			s.login(w, r)
+			return
+		}
+		if p == "/api/v1/command" || p == "/api/v1/map/position" || strings.HasPrefix(p, "/api/v1/mob/") {
+			u, ok := s.Bearer(r)
+			if !ok {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			m := ""
+			if p == "/api/v1/map/position" {
+				m = "map"
+			} else if strings.HasPrefix(p, "/api/v1/mob/") {
+				m = "mob"
+			}
+			if m != "" && !s.Can(u, m) {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, withUser(r, u))
+			return
+		}
+		u, v, ok := s.session(r)
+		if !ok {
+			if p == "/" || p == "/account" {
+				http.Redirect(w, r, "/login", 303)
+			} else {
+				http.NotFound(w, r)
+			}
+			return
+		}
+		r = withUser(r, u)
+		switch p {
+		case "/logout":
+			if !parse(w, r) || !checkCSRF(w, r, v) {
+				return
+			}
+			s.mu.Lock()
+			c, _ := r.Cookie("arkadia_session")
+			delete(s.sessions, hash(c.Value))
+			s.mu.Unlock()
+			s.cookie(w, "", -1)
+			http.Redirect(w, r, "/login", 303)
+			return
+		case "/account":
+			s.account(w, r, u, v)
+			return
+		case "/admin":
+			if !u.Admin {
+				http.NotFound(w, r)
+				return
+			}
+			s.admin(w, r, u, v)
+			return
+		case "/":
+			s.home(w, r, u, v)
+			return
+		case "/timer":
+			if !s.Can(u, "timer") {
+				http.NotFound(w, r)
+				return
+			}
+		case "/mobs":
+			if !s.Can(u, "mob") {
+				http.NotFound(w, r)
+				return
+			}
+		case "/admin/mobs":
+			if !u.Admin || !s.Can(u, "mob") {
+				http.NotFound(w, r)
+				return
+			}
+		case "/radar/admin", "/radar/admin/update":
+			if !u.Admin || !s.Can(u, "map") {
+				http.NotFound(w, r)
+				return
+			}
+		default:
+			if strings.HasPrefix(p, "/radar/") || p == "/radar" || strings.HasPrefix(p, "/api/v1/map/") {
+				if !s.Can(u, "map") {
+					http.NotFound(w, r)
+					return
+				}
+			} else {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		if p == "/timer" || p == "/admin/mobs" {
+			if r.Method == "POST" {
+				if !parse(w, r) || !checkCSRF(w, r, v) {
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+func CSRF(r *http.Request) string { v, _ := r.Context().Value(csrfKey{}).(string); return v }
+
+type csrfKey struct{}
+
+func (s *Store) Wrap(next http.Handler) http.Handler {
+	return s.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, v, ok := s.session(r)
+		if ok {
+			r = r.WithContext(context.WithValue(r.Context(), csrfKey{}, v.CSRF))
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+func parse(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != "POST" {
+		http.Error(w, "POST required", 405)
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Sec-Fetch-Site") == "same-site" {
+		http.Error(w, "Forbidden", 403)
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "https://"+r.Host && o != "http://"+r.Host {
+		http.Error(w, "Forbidden", 403)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	if r.ParseForm() != nil {
+		http.Error(w, "Bad form", 400)
+		return false
+	}
+	return true
+}
+func checkCSRF(w http.ResponseWriter, r *http.Request, v loginSession) bool {
+	if v.CSRF == "" || subtle.ConstantTimeCompare([]byte(v.CSRF), []byte(r.PostForm.Get("csrf"))) != 1 {
+		http.Error(w, "Forbidden", 403)
+		return false
+	}
+	return true
+}
+func (s *Store) visible(u User) []string {
+	out := []string{}
+	for _, m := range Modules {
+		if s.Can(u, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+func (s *Store) home(w http.ResponseWriter, r *http.Request, u User, v loginSession) {
+	if r.Method != "GET" {
+		http.Error(w, "GET required", 405)
+		return
+	}
+	s.render(w, "Arkadia Bot", homeHTML, struct {
+		User    User
+		Modules []string
+		CSRF    string
+	}{u, s.visible(u), v.CSRF})
+}
+func (s *Store) account(w http.ResponseWriter, r *http.Request, u User, v loginSession) {
+	var secret, msg string
+	if r.Method == "POST" {
+		if !parse(w, r) || !checkCSRF(w, r, v) {
+			return
+		}
+		action := r.PostForm.Get("action")
+		var pw User
+		if action == "password" {
+			if !verify(u, r.PostForm.Get("current")) {
+				http.Error(w, "Nieprawidlowe haslo", 403)
+				return
+			}
+			pw = u
+			if e := setPassword(&pw, r.PostForm.Get("password")); e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current := s.users[strings.ToLower(u.Name)]
+		if current.Disabled || current.PasswordHash != u.PasswordHash {
+			http.Error(w, "Zaloguj ponownie", 401)
+			return
+		}
+		switch action {
+		case "token":
+			var e error
+			current, secret, e = newToken(current, r.PostForm.Get("label"))
+			if e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+		case "revoke":
+			current.Tokens = removeToken(current.Tokens, r.PostForm.Get("id"))
+		case "password":
+			current.Salt = pw.Salt
+			current.PasswordHash = pw.PasswordHash
+		default:
+			http.Error(w, "Bad action", 400)
+			return
+		}
+		if e := s.put(current); e != nil {
+			http.Error(w, "Zapis nieudany", 500)
+			return
+		}
+		if action == "password" {
+			s.revokeSessions(u.Name)
+			s.cookie(w, "", -1)
+			http.Redirect(w, r, "/login", 303)
+			return
+		}
+		u = current
+		msg = "Zapisano"
+	} else if r.Method != "GET" {
+		http.Error(w, "GET required", 405)
+		return
+	}
+	s.render(w, "Moje konto", accountHTML, struct {
+		User                  User
+		CSRF, Secret, Message string
+	}{u, v.CSRF, secret, msg})
+}
+func newToken(u User, label string) (User, string, error) {
+	label = strings.TrimSpace(label)
+	if len(label) > 80 || len(u.Tokens) >= 20 {
+		return u, "", errors.New("Limit tokenow lub etykiety")
+	}
+	raw, e := random(32)
+	if e != nil {
+		return u, "", e
+	}
+	id, e := random(8)
+	if e != nil {
+		return u, "", e
+	}
+	u.Tokens = append(append([]Token(nil), u.Tokens...), Token{id, label, hash(raw), time.Now().UTC()})
+	return u, raw, nil
+}
+func removeToken(ts []Token, id string) []Token {
+	out := []Token{}
+	for _, t := range ts {
+		if t.ID != id {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+func (s *Store) admin(w http.ResponseWriter, r *http.Request, actor User, v loginSession) {
+	var secret, msg string
+	if r.Method == "POST" {
+		if !parse(w, r) || !checkCSRF(w, r, v) {
+			return
+		}
+		name := r.PostForm.Get("name")
+		key := strings.ToLower(name)
+		action := r.PostForm.Get("action")
+		if !usernameRE.MatchString(name) {
+			http.Error(w, "Invalid username", 400)
+			return
+		}
+		var pw User
+		if action == "create" || action == "reset" {
+			pw.Name = name
+			if e := setPassword(&pw, r.PostForm.Get("password")); e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if a := s.users[strings.ToLower(actor.Name)]; !a.Admin || a.Disabled {
+			http.NotFound(w, r)
+			return
+		}
+		u, exists := s.users[key]
+		if action == "create" {
+			if exists || len(s.users) >= 500 {
+				http.Error(w, "Konto istnieje lub limit", 400)
+				return
+			}
+			u = pw
+		} else if !exists {
+			http.NotFound(w, r)
+			return
+		}
+		switch action {
+		case "create", "access":
+			id := strings.TrimSpace(r.PostForm.Get("discord"))
+			if id != "" && !discordRE.MatchString(id) {
+				http.Error(w, "Invalid Discord ID", 400)
+				return
+			}
+			for k, x := range s.users {
+				if k != key && id != "" && x.DiscordID == id {
+					http.Error(w, "Discord ID zajete", 400)
+					return
+				}
+			}
+			u.DiscordID = id
+			u.Modules = []string{}
+			for _, m := range Modules {
+				if r.PostForm.Get(m) == "on" {
+					u.Modules = append(u.Modules, m)
+				}
+			}
+			if !u.Admin {
+				u.Disabled = r.PostForm.Get("disabled") == "on"
+				if u.Disabled {
+					u.Tokens = nil
+				}
+			}
+		case "reset":
+			u.Salt = pw.Salt
+			u.PasswordHash = pw.PasswordHash
+			u.Tokens = nil
+		case "token":
+			if u.Disabled {
+				http.Error(w, "Konto wylaczone", 400)
+				return
+			}
+			var e error
+			u, secret, e = newToken(u, r.PostForm.Get("label"))
+			if e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+		case "revoke":
+			u.Tokens = removeToken(u.Tokens, r.PostForm.Get("id"))
+		default:
+			http.Error(w, "Bad action", 400)
+			return
+		}
+		if e := s.put(u); e != nil {
+			http.Error(w, "Zapis nieudany", 500)
+			return
+		}
+		if action == "reset" || u.Disabled {
+			s.revokeSessions(u.Name)
+		}
+		msg = "Zapisano"
+	} else if r.Method != "GET" {
+		http.Error(w, "GET required", 405)
+		return
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	users := []User{}
+	for _, u := range s.users {
+		users = append(users, u)
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Name < users[j].Name })
+	s.render(w, "Administracja", adminHTML, struct {
+		Users                 []User
+		CSRF, Secret, Message string
+		Mob                   bool
+	}{users, v.CSRF, secret, msg, s.enabled["mob"]})
+}

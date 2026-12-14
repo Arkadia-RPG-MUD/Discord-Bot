@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"arkadia-bot/internal/accounts"
 	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
@@ -20,6 +21,7 @@ var page string
 
 type Handler struct {
 	RadarEnabled                 bool
+	Accounts                     *accounts.Store
 	Router                       *core.Router
 	Catalog                      *catalog.Catalog
 	User, Password, Token, Guild string
@@ -29,7 +31,11 @@ type Handler struct {
 func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("/api/v1/command", h.api)
-	m.HandleFunc("/", h.web)
+	if h.Accounts != nil {
+		m.HandleFunc("/timer", h.web)
+	} else {
+		m.HandleFunc("/", h.web)
+	}
 }
 func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -38,7 +44,7 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"POST required"}`, 405)
 		return
 	}
-	if h.Token == "" || !equal(r.Header.Get("Authorization"), "Bearer "+h.Token) {
+	if h.Accounts == nil && (h.Token == "" || !equal(r.Header.Get("Authorization"), "Bearer "+h.Token)) {
 		http.Error(w, `{"error":"unauthorized"}`, 401)
 		return
 	}
@@ -55,6 +61,14 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Actor = "mudlet/api"
+	if h.Accounts != nil {
+		u, ok := accounts.Principal(r)
+		if !ok || !h.Accounts.Can(u, req.Module) {
+			http.NotFound(w, r)
+			return
+		}
+		req.Actor = "api/" + u.Name
+	}
 	v, e := h.Router.Execute(r.Context(), req)
 	if e != nil {
 		w.WriteHeader(400)
@@ -64,7 +78,7 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func (h Handler) web(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	if r.URL.Path != "/" && r.URL.Path != "/timer" {
 		http.NotFound(w, r)
 		return
 	}
@@ -72,10 +86,21 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 	u, p, ok := r.BasicAuth()
-	if !ok || !equal(u, h.User) || !equal(p, h.Password) || h.Password == "" {
+	principal, accountOK := accounts.Principal(r)
+	if h.Accounts != nil {
+		if !accountOK || !h.Accounts.Can(principal, "timer") {
+			http.NotFound(w, r)
+			return
+		}
+		u = principal.Name
+	} else if !ok || !equal(u, h.User) || !equal(p, h.Password) || h.Password == "" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia"`)
 		http.Error(w, "Wymagane logowanie", 401)
 		return
+	}
+	base := "/"
+	if h.Accounts != nil {
+		base = "/timer"
 	}
 	var errText string
 	var keyEdit *catalog.Entry
@@ -110,7 +135,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 			fields := catalog.Entry{Name: params["name"], Kind: "key", LocationID: params["location_id"], Region: params["region"], Description: params["description"], UseDescription: params["use_description"]}
 			e := h.Catalog.UpdateKey(params["name"], params["revision"], fields)
 			if e == nil {
-				http.Redirect(w, r, "/?view=keys", 303)
+				http.Redirect(w, r, base+"?view=keys", 303)
 				return
 			}
 			errText = e.Error()
@@ -121,7 +146,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_, e := h.Router.Execute(r.Context(), core.Request{Module: "timer", Command: r.PostForm.Get("command"), Params: params, Actor: "www/" + u})
 			if e == nil {
-				http.Redirect(w, r, "/", 303)
+				http.Redirect(w, r, base, 303)
 				return
 			}
 			errText = e.Error()
@@ -176,5 +201,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		Keys                  []catalog.Entry
 		KeyEdit               *catalog.Entry
 		RadarEnabled          bool
-	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, h.RadarEnabled})
+		Base, CSRF            string
+		AccountMode           bool
+	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, h.RadarEnabled && (h.Accounts == nil || h.Accounts.Can(principal, "map")), base, accounts.CSRF(r), h.Accounts != nil})
 }

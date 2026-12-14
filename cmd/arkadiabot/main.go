@@ -107,6 +107,7 @@ func main() {
 	router.Register(buildinfo.Service{})
 	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
 	var board *discord.Board
+	var radarService *radar.Service
 	mux := http.NewServeMux()
 	radarEnabled, e := strconv.ParseBool(strings.ToLower(strings.TrimSpace(env("RADAR_ENABLED", "false"))))
 	if e != nil {
@@ -117,10 +118,15 @@ func main() {
 		if err != nil || ttl < 20 || ttl > 600 {
 			log.Fatal("RADAR_TTL_SECONDS: 20–600")
 		}
-		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/radar-map.json"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second})
+		auto, err := strconv.ParseBool(strings.TrimSpace(env("RADAR_MAP_AUTO_UPDATE", "true")))
+		if err != nil {
+			log.Fatal("RADAR_MAP_AUTO_UPDATE: expected true or false")
+		}
+		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/radar-map.json"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, Converter: env("RADAR_MAP_CONVERTER", "scripts/map-converter/convert.mjs")})
 		if err != nil {
 			log.Fatal(err)
 		}
+		radarService = rs
 		rs.Register(mux)
 		log.Printf("Radar enabled: /radar; %s", rs.Summary())
 	} else {
@@ -197,6 +203,9 @@ func main() {
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if radarService != nil && radarService.AutoUpdateEnabled() {
+		radarService.StartUpdate()
+	}
 	if board != nil {
 		go board.Run(ctx)
 	}

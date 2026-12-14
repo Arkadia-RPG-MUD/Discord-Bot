@@ -1,6 +1,6 @@
-# Arkadia Bot — framework gildii v0.7.0
+# Arkadia Bot — framework gildii v0.7.2
 
-Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
+Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Automatyczna konwersja mapy Delwinga wymaga Node.js 20+ (uruchamiany tylko podczas aktualizacji mapy).
 
 ## v0.7.0 — radar (moduł Mapa)
 
@@ -8,7 +8,7 @@ Radar działa w tym samym procesie Go, ale ma niezależne endpointy i uprawnieni
 
 ### 1. Mapa
 
-W Mudlecie z aktualną mapą Arkadii (wspólne ID lokacji dla wszystkich uczestników) utwórz tymczasowy Script i wklej `mudlet/export_radar_map.lua`. Wpisz `lua exportArkadiaRadarMap()` w konsoli Mudleta. Powstanie plik `radar-map.json` w katalogu profilu Mudleta; ścieżka pojawi się w konsoli. Skopiuj go na Ubuntu do `/home/discord/arkadia-bot/data/radar-map.json`. Możesz też załadować mapę `.dat` Delwinga do osobnego profilu Mudleta i wyeksportować w ten sam sposób; nie zastępuj własnej mapy bez kopii. Używaj wersji mapy zgodnej z mapą uczestników. Eksport zawiera strefy, ID, współrzędne i zwykłe wyjścia, nie pozycje użytkowników. Przy aktualizacji mapy powtórz eksport i zrestartuj usługę.
+Od v0.7.2 nie trzeba eksportować mapy ręcznie. Serwer sprawdza najnowszy stabilny Release repozytorium https://github.com/Delwing/arkadia-mapa i pobiera plik `map_master3.dat` przypisany do tego wydania. Szczegóły instalacji konwertera i aktualizacji w sekcji poniżej. Istniejący `radar-map.json` pozostaje używany do momentu udanej aktualizacji. Eksporter `mudlet/export_radar_map.lua` pozostaje opcjonalnym sposobem awaryjnym. Nie zastępuj działającej mapy bez kopii; wszyscy uczestnicy powinni używać zgodnej wersji mapy.
 
 Radar renderuje własną, uproszczoną mapę SVG (strefa i poziom z). Nie używa iframe publicznej mapy i nie wysyła do niej pozycji. Klikalny link do Delwinga otwiera wybrane ID, czyli przekazuje je zewnętrznej stronie dopiero przy świadomym kliknięciu. Brakujące ID na serwerze odrzucane są kodem 422 i stary znacznik znika. Nie ma jeszcze pełnej oprawy graficznej ani wszystkich specjalnych wyjść mapy Delwinga.
 
@@ -33,6 +33,7 @@ RADAR_PLAYERS_FILE=data/radar-players.json
 RADAR_VIEW_USER=radar
 RADAR_VIEW_PASSWORD=WPISZ_ODREBNE_LOSOWE_HASLO
 RADAR_TTL_SECONDS=90
+RADAR_MAP_AUTO_UPDATE=true
 ```
 
 Wygeneruj hasło `openssl rand -hex 32`; musi mieć minimum 16 znaków i różnić się od hasła administratora. RADAR_VIEW_USER też musi być inny niż WEB_USER. Hasło radaru daje wyłącznie dostęp do `/radar` i jego API odczytu, nie do panelu administracyjnego. Administrator może otworzyć radar swoim loginem. Hasło współdzielone dla uprawnionych czytelników to rozwiązanie MVP, bez integracji Discord OAuth. Rotuj je po odejściu członka gildii. Dostęp wyłącznie przez istniejący HTTPS reverse proxy; nie udostępniaj portu Go bezpośrednio. Zegar klienta i serwera powinien być zsynchronizowany (aktualizacje spoza okna ±2 min są odrzucane).
@@ -337,3 +338,35 @@ Nie zmieniono struktury komend ani formatu konfiguracji. Wystarczy przebudować 
 - Check `curl -i http://127.0.0.1:8070/radar` (adjust port): 401 means enabled/authentication required, 503 disabled, 404 old build or wrong routing. Then `curl -u radar http://127.0.0.1:8070/api/v1/map/areas` (curl prompts for password). Verify public proxy routes `/radar`, `/radar/*`, `/api/v1/map/*`, `/version` and forwards Authorization. A 200 with no players is normal until someone opts in. Do not expose player positions publicly.
 - For an existing checkout-based systemd service, `bash scripts/deploy.sh` updates with fast-forward only, tests and builds a temporary binary and registers Discord commands before stopping the service. It atomically replaces the executable in that checkout, starts the service and prints status/logs. It assumes your trusted `.env` is Bash-compatible and that `ExecStart` points to this checkout. It deliberately does not overwrite your existing run.sh, configuration or data. No automatic rollback on failed service startup.
 - Re-register Discord commands once to expose `/bot info version`; replace `mudlet/arkadia_bot.lua`, preserving your configured URL/token. No change required to `arkadia_radar.lua` or existing data files.
+
+
+## v0.7.2 — automatyczna aktualizacja mapy Delwinga
+
+**Jednorazowa instalacja na Ubuntu**, w katalogu repozytorium (jako właściciel checkoutu, bez sudo dla npm):
+
+```bash
+node --version  # Node.js >= 20, dostępny dla użytkownika usługi systemd
+npm --version
+npm --prefix scripts/map-converter install --omit=dev --ignore-scripts
+```
+
+Konwerter używa `mudlet-map-binary-reader@2.0.0` z https://github.com/Delwing/node-mudlet-map-binary-reader. Pakiet nie jest dołączony do ZIP. `npm install` tworzy lokalny lockfile; zachowaj go i w przyszłości używaj `npm ci --prefix scripts/map-converter --omit=dev --ignore-scripts`. Nie uruchamiamy npm w procesie usługi. Go nadal kompiluje się bez dodatkowych bibliotek. Node musi znajdować się w PATH usługi (instalacja w nvm dostępna wyłącznie w interaktywnym shellu nie wystarczy).
+
+Opcje `.env`:
+
+```ini
+RADAR_ENABLED=true
+RADAR_MAP_FILE=data/radar-map.json
+RADAR_MAP_AUTO_UPDATE=true
+# RADAR_MAP_CONVERTER=scripts/map-converter/convert.mjs
+```
+
+Domyślnie aktualizacja przy starcie jest włączona (także bez ustawienia `RADAR_MAP_AUTO_UPDATE`). `false` wyłącza sprawdzanie przy starcie, ale nadal pozwala na ręczne odświeżenie. Ścieżki względne odnoszą się do `WorkingDirectory` usługi. Katalog nadrzędny `RADAR_MAP_FILE` musi pozwalać na tworzenie katalogu tymczasowego i atomowy rename (np. `ReadWritePaths=/home/discord/arkadia-bot/data`). Zachowaj istniejące `radar-players.json`, hasła i inne ustawienia. W razie braku cache radar startuje pusty i informuje o braku mapy; timery/Discord działają niezależnie.
+
+Uruchom `go test -race ./...`, `go vet ./...`, `make build`, restart usługi. Nie trzeba zmieniać Mudleta ani rejestrować komend Discord. W `/radar` wyświetla się wersja mapy, liczba lokacji/stref i status aktualizacji. Administrator WWW (`WEB_USER`/`WEB_PASSWORD`) może użyć **Sprawdź i aktualizuj mapę**, dostępnego również przez `/radar/admin`. Zwykły użytkownik radaru może odczytywać status, lecz nie uruchamia aktualizacji. Przy współdzielonym logowaniu HTTP Basic przeglądarka może wymagać ponownego logowania kontem administratora (w razie potrzeby otwórz osobne okno prywatne).
+
+Serwer odczytuje `GET https://api.github.com/repos/Delwing/arkadia-mapa/releases/latest`, sprawdza tag i ID assetu, pobiera `https://github.com/Delwing/arkadia-mapa/releases/download/<tag>/map_master3.dat` wyłącznie gdy wersja/asset się zmieniły. Waliduje długość i SHA-256, jeśli GitHub zwraca digest. Konwerter przekształca dane binarne do uproszczonego modelu radaru. Po walidacji zapisuje `radar-map.json` atomowo razem z metadanymi `source`, wymienia mapę w RAM i przelicza strefy/poziomy aktywnych uczestników. Przeglądarka pobiera nową mapę bez restartu usługi. Pozycje nie są wysyłane do GitHuba. Plik `.dat` jest tymczasowy i nie jest przechowywany po konwersji. W razie błędu sieci, limitu API, nieobsługiwanej wersji pliku lub błędu zapisu poprzednia mapa pozostaje bez zmian; szczegóły w `journalctl -u arkadiabot`. Nie pobieramy kodu ani zależności podczas aktualizacji mapy. Jedna aktualizacja naraz, limit czasu 4 minuty.
+
+API: `GET /api/v1/map/status` (odczyt radaru lub administrator), `POST /radar/admin/update` (wyłącznie administrator, nagłówek `X-Arkadia-Map-Update: 1`, odpowiedź 202, status przez polling). Proxy powinien przekazywać `/radar`, `/radar/*`, `/api/v1/map/*`, Basic Auth i nagłówek aktualizacji. Nie wystawiać Go bezpośrednio bez HTTPS.
+
+Ograniczenia testów: w środowisku budowania nie można było pobrać pliku Delwinga ani paczki npm. Testy adaptera używają przykładowego modelu opisanego w dokumentacji biblioteki; testy Go symulują GitHub API i konwerter, w tym zachowanie cache, restart, aktualizację położenia oraz uprawnienia. Pierwszą konwersję rzeczywistej mapy należy sprawdzić w Ubuntu. Renderer pozostaje dotychczasowym schematycznym SVG, a nie pełnym rendererem Delwinga. Numery wersji skryptów Lua pozostają bez zmian, ponieważ nie wymagają aktualizacji.

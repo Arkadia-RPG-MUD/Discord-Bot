@@ -4,3 +4,5 @@
 *.tmp
 
 /.deploy.lock
+
+/scripts/map-converter/node_modules/

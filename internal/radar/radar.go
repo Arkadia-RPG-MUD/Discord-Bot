@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sort"
@@ -42,8 +43,9 @@ type Area struct {
 	Name string `json:"name"`
 }
 type Map struct {
-	Areas []Area `json:"areas"`
-	Rooms []Room `json:"rooms"`
+	Areas  []Area     `json:"areas"`
+	Rooms  []Room     `json:"rooms"`
+	Source *MapSource `json:"source,omitempty"`
 }
 type Player struct {
 	Name    string    `json:"name"`
@@ -64,16 +66,22 @@ type session struct {
 type Config struct {
 	MapFile, PlayersFile, ViewerUser, ViewerPassword, AdminUser, AdminPassword string
 	TTL                                                                        time.Duration
+	AutoUpdate                                                                 bool
+	Converter                                                                  string
 }
 type Service struct {
-	cfg         Config
-	credentials map[[32]byte]string
-	rooms       map[int]Room
-	planes      map[[2]int][]Room
-	areas       []Area
-	mu          sync.Mutex
-	sessions    map[string]session
-	now         func() time.Time
+	cfg          Config
+	credentials  map[[32]byte]string
+	rooms        map[int]Room
+	planes       map[[2]int][]Room
+	areas        []Area
+	mu           sync.Mutex
+	sessions     map[string]session
+	now          func() time.Time
+	source       *MapSource
+	revision     uint64
+	updateStatus UpdateStatus
+	upstream     *mapUpdater
 }
 
 func readJSON(path string, limit int64, dst any) error {
@@ -115,39 +123,84 @@ func Open(c Config) (*Service, error) {
 	}
 	var m Map
 	if e := readJSON(c.MapFile, 128<<20, &m); e != nil {
-		return nil, fmt.Errorf("radar map: %w", e)
+		log.Printf("Radar cache unavailable: %v", e)
+		s.updateStatus.Message = "Brak lokalnej mapy; pobierz wydanie GitHub."
+	} else if idx, e := indexMap(m); e != nil {
+		log.Printf("Radar cache invalid: %v", e)
+		s.updateStatus.Message = "Lokalna mapa nieprawidlowa; pobierz wydanie GitHub."
+	} else {
+		s.installMap(idx, m.Source)
 	}
-	if len(m.Rooms) == 0 || len(m.Rooms) > 500000 {
-		return nil, fmt.Errorf("radar: invalid room count")
+	s.upstream = newMapUpdater(c)
+	return s, nil
+}
+
+type mapIndex struct {
+	rooms  map[int]Room
+	planes map[[2]int][]Room
+	areas  []Area
+}
+
+func indexMap(m Map) (mapIndex, error) {
+	idx := mapIndex{rooms: map[int]Room{}, planes: map[[2]int][]Room{}}
+	if len(m.Rooms) == 0 || len(m.Rooms) > 500000 || len(m.Areas) > 50000 {
+		return idx, fmt.Errorf("radar: invalid room/area count")
 	}
 	areaIDs := map[int]bool{}
 	for _, a := range m.Areas {
 		if areaIDs[a.ID] {
-			return nil, fmt.Errorf("radar: duplicate area %d", a.ID)
+			return idx, fmt.Errorf("radar: duplicate area %d", a.ID)
 		}
 		areaIDs[a.ID] = true
-		s.areas = append(s.areas, a)
+		idx.areas = append(idx.areas, a)
 	}
 	for _, r := range m.Rooms {
 		if r.ID <= 0 || r.X < -1000000 || r.X > 1000000 || r.Y < -1000000 || r.Y > 1000000 || r.Z < -10000 || r.Z > 10000 {
-			return nil, fmt.Errorf("radar: invalid room %d", r.ID)
+			return idx, fmt.Errorf("radar: invalid room %d", r.ID)
 		}
-		if _, ok := s.rooms[r.ID]; ok {
-			return nil, fmt.Errorf("radar: duplicate room %d", r.ID)
+		if _, ok := idx.rooms[r.ID]; ok {
+			return idx, fmt.Errorf("radar: duplicate room %d", r.ID)
 		}
 		if !areaIDs[r.Area] {
 			areaIDs[r.Area] = true
-			s.areas = append(s.areas, Area{r.Area, fmt.Sprintf("Area %d", r.Area)})
+			idx.areas = append(idx.areas, Area{r.Area, fmt.Sprintf("Area %d", r.Area)})
 		}
-		s.rooms[r.ID] = r
+		idx.rooms[r.ID] = r
 		p := [2]int{r.Area, r.Z}
-		s.planes[p] = append(s.planes[p], r)
+		idx.planes[p] = append(idx.planes[p], r)
 	}
-	sort.Slice(s.areas, func(i, j int) bool { return s.areas[i].Name < s.areas[j].Name })
-	return s, nil
+	sort.Slice(idx.areas, func(i, j int) bool { return idx.areas[i].Name < idx.areas[j].Name })
+	return idx, nil
+}
+
+// Caller holds mu (or service has not yet been published).
+func (s *Service) installMap(idx mapIndex, source *MapSource) {
+	s.rooms, s.planes, s.areas, s.source = idx.rooms, idx.planes, idx.areas, source
+	s.revision++
+	for name, v := range s.sessions {
+		if v.Player == nil {
+			continue
+		}
+		if room, ok := s.rooms[v.Player.RoomID]; ok {
+			p := *v.Player
+			p.Area, p.Z = room.Area, room.Z
+			v.Player = &p
+		} else {
+			v.Player = nil
+		}
+		s.sessions[name] = v
+	}
 }
 func (s *Service) Summary() string {
-	return fmt.Sprintf("%d rooms, %d areas, %d configured players; TTL %s", len(s.rooms), len(s.areas), len(s.credentials), s.cfg.TTL)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version := "local export"
+	if s.source != nil {
+		version = s.source.Tag
+	} else if len(s.rooms) == 0 {
+		version = "not loaded"
+	}
+	return fmt.Sprintf("%d rooms, %d areas, %d configured players; TTL %s; map %s", len(s.rooms), len(s.areas), len(s.credentials), s.cfg.TTL, version)
 }
 
 // RegisterDisabled distinguishes a disabled module from a missing proxy route.
@@ -165,6 +218,9 @@ func (s *Service) Register(m *http.ServeMux) {
 	m.HandleFunc("/radar", s.web)
 	m.HandleFunc("/radar/{$}", s.web)
 	m.HandleFunc("/radar/radar.js", s.web)
+	m.HandleFunc("/radar/admin", s.web)
+	m.HandleFunc("/radar/admin/update", s.updateHTTP)
+	m.HandleFunc("/api/v1/map/status", s.web)
 	m.HandleFunc("/radar/radar.css", s.web)
 	m.HandleFunc("/api/v1/map/position", s.position)
 	m.HandleFunc("/api/v1/map/players", s.web)
@@ -249,7 +305,13 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	common(w)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 	u, p, ok := r.BasicAuth()
-	if !ok || !((eq(u, s.cfg.ViewerUser) && eq(p, s.cfg.ViewerPassword)) || (s.cfg.AdminPassword != "" && eq(u, s.cfg.AdminUser) && eq(p, s.cfg.AdminPassword))) {
+	admin := ok && s.isAdmin(u, p)
+	if r.URL.Path == "/radar/admin" && !admin {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia map administration"`)
+		http.Error(w, "administrator required", 401)
+		return
+	}
+	if !ok || !((eq(u, s.cfg.ViewerUser) && eq(p, s.cfg.ViewerPassword)) || admin) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia radar"`)
 		http.Error(w, "unauthorized", 401)
 		return
@@ -259,9 +321,16 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/radar", "/radar/":
+	case "/radar", "/radar/", "/radar/admin":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(strings.ReplaceAll(string(page), "__ARKADIA_VERSION__", buildinfo.Version())))
+		html := strings.ReplaceAll(string(page), "__ARKADIA_VERSION__", buildinfo.Version())
+		updateHidden, linkHidden := "hidden", ""
+		if admin {
+			updateHidden, linkHidden = "", "hidden"
+		}
+		html = strings.ReplaceAll(html, "__UPDATE_HIDDEN__", updateHidden)
+		html = strings.ReplaceAll(html, "__ADMIN_LINK_HIDDEN__", linkHidden)
+		w.Write([]byte(html))
 	case "/radar/radar.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write(script)
@@ -270,17 +339,22 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 		w.Write(style)
 	case "/api/v1/map/players":
 		jsonOut(w, s.snapshot())
+	case "/api/v1/map/status":
+		jsonOut(w, s.status(admin))
 	case "/api/v1/map/areas":
+		s.mu.Lock()
+		areas, planes := s.areas, s.planes
+		s.mu.Unlock()
 		type info struct {
 			Area
 			Levels []int `json:"levels"`
 		}
-		out := make([]info, 0, len(s.areas))
+		out := make([]info, 0, len(areas))
 		levels := map[int][]int{}
-		for k := range s.planes {
+		for k := range planes {
 			levels[k[0]] = append(levels[k[0]], k[1])
 		}
-		for _, a := range s.areas {
+		for _, a := range areas {
 			l := levels[a.ID]
 			if len(l) > 0 {
 				sort.Ints(l)
@@ -295,7 +369,9 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "area and z required", 400)
 			return
 		}
+		s.mu.Lock()
 		rooms, ok := s.planes[[2]int{a, z}]
+		s.mu.Unlock()
 		if !ok {
 			http.NotFound(w, r)
 			return

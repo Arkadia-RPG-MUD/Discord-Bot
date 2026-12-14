@@ -1,0 +1,20 @@
+// Development-only test; Node is not required for deployment.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const js = fs.readFileSync(__dirname + '/radar.js', 'utf8');
+const overlayCode = js.slice(js.indexOf('class RadarOverlay'), js.indexOf('async function loadMap'));
+const colorCode = js.slice(js.indexOf('const palette'), js.indexOf('async function request'));
+const ctx = vm.createContext({});
+vm.runInContext(`let players=[{name:'Dymes',room_id:1},{name:'Obsydian',room_id:1},{name:'Elsewhere',room_id:2},{name:'Unknown',room_id:99}],selected='Dymes';${colorCode}\n${overlayCode}\nvar o=new RadarOverlay();`,ctx);
+const rooms={1:{id:1,area:2,z:0,x:10,y:-5},2:{id:2,area:2,z:1,x:10,y:-5}};
+const state={mapReader:{getRoom:id=>rooms[id]},currentArea:2,currentZIndex:0};
+const shapes=ctx.o.render(state);
+assert.equal(shapes.length,2);
+assert.equal(shapes[0].cx,10); assert.equal(shapes[0].cy,-5);
+assert.equal(shapes[1].text,'Dymes, Obsydian');
+assert.equal(shapes[0].paint.stroke,'#65e8c1');
+vm.runInContext('players=[];',ctx);
+assert.equal(ctx.o.render(state).length,0);
+let count=0;ctx.o.attach({invalidate:()=>count++});ctx.o.invalidate();ctx.o.detach();ctx.o.invalidate();assert.equal(count,1);
+console.log('Radar overlay contract: PASS (mock state)');

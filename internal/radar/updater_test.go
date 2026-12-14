@@ -20,7 +20,7 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func fakeUpdater(t *testing.T, s *Service) *int {
 	t.Helper()
 	calls := 0
-	binary := "test binary"
+	binary := "\x00\x00\x00\x14test binary"
 	hash := sha256.Sum256([]byte(binary))
 	s.upstream.client = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		var body string
@@ -36,16 +36,7 @@ func fakeUpdater(t *testing.T, s *Service) *int {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
-	s.upstream.convert = func(ctx context.Context, in, out string) error {
-		b, e := os.ReadFile(in)
-		if e != nil {
-			return e
-		}
-		if string(b) != binary {
-			return fmt.Errorf("bad binary")
-		}
-		return os.WriteFile(out, []byte(`{"areas":[{"id":2,"name":"New"}],"rooms":[{"id":10,"area":2,"x":5,"y":0,"z":1},{"id":99,"area":2,"x":6,"y":0,"z":1}]}`), 0600)
-	}
+
 	return &calls
 }
 func TestRefreshMapAndCache(t *testing.T) {
@@ -59,38 +50,41 @@ func TestRefreshMapAndCache(t *testing.T) {
 	if _, e := s.refreshMap(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	if *calls != 1 || s.status(false).Source.Tag != "0.99.0" || s.snapshot()[0].Area != 2 || s.snapshot()[0].Z != 1 {
+	if *calls != 1 || s.status(false).Source.Tag != "0.99.0" || s.snapshot()[0].RoomID != 10 {
 		t.Fatal("not updated")
 	}
 	if _, e := s.refreshMap(context.Background()); e != nil || *calls != 1 {
 		t.Fatal("unnecessary download", e)
 	}
 	reopened, e := Open(s.cfg)
-	if e != nil || reopened.status(false).Source.Tag != "0.99.0" || reopened.rooms[99].ID != 99 {
+	if e != nil || reopened.status(false).Source.Tag != "0.99.0" || !reopened.status(false).Ready {
 		t.Fatal("cache", e)
 	}
 }
 func TestFailureRetainsCache(t *testing.T) {
 	s := fixture(t)
 	fakeUpdater(t, s)
-	before, _ := os.ReadFile(s.cfg.MapFile)
-	s.upstream.convert = func(context.Context, string, string) error { return fmt.Errorf("conversion failed") }
+	if _, e := s.refreshMap(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	before, _ := os.ReadFile(s.cfg.MapFile + ".meta.json")
+	s.upstream.client = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) { return nil, fmt.Errorf("network failure") })}
 	if _, e := s.refreshMap(context.Background()); e == nil {
 		t.Fatal("expected error")
 	}
-	after, _ := os.ReadFile(s.cfg.MapFile)
-	if string(before) != string(after) || s.rooms[11].ID != 11 || s.source != nil {
+	after, _ := os.ReadFile(s.cfg.MapFile + ".meta.json")
+	if string(before) != string(after) || !s.status(false).Ready {
 		t.Fatal("cache changed")
 	}
-	s.upstream.convert = func(ctx context.Context, in, out string) error {
-		return os.WriteFile(out, []byte(`{"rooms":[]}`), 0600)
+	if req(s, "GET", "/radar/map_master3.dat", "", "", false).Code != 401 {
+		t.Fatal("binary auth")
 	}
-	if _, e := s.refreshMap(context.Background()); e == nil {
-		t.Fatal("invalid map accepted")
+	w := req(s, "GET", "/radar/map_master3.dat", "", "", true)
+	if w.Code != 200 || w.Body.String() != "\x00\x00\x00\x14test binary" {
+		t.Fatal(w.Code, w.Body.String())
 	}
-	after, _ = os.ReadFile(s.cfg.MapFile)
-	if string(before) != string(after) {
-		t.Fatal("cache changed")
+	if req(s, "GET", "/radar/map_master3.dat?sha=wrong", "", "", true).Code != 409 {
+		t.Fatal("revision race")
 	}
 }
 func TestMapUpdateHTTP(t *testing.T) {
@@ -134,11 +128,35 @@ func TestMissingCacheDoesNotPreventStartup(t *testing.T) {
 	s := fixture(t)
 	os.Remove(s.cfg.MapFile)
 	empty, e := Open(s.cfg)
-	if e != nil || empty.status(false).Rooms != 0 {
+	if e != nil || empty.status(false).Ready {
 		t.Fatal(e)
 	}
 	fakeUpdater(t, empty)
-	if _, e = empty.refreshMap(context.Background()); e != nil || empty.status(false).Rooms != 2 {
+	if _, e = empty.refreshMap(context.Background()); e != nil || !empty.status(false).Ready {
 		t.Fatal(e)
+	}
+}
+
+func TestDATInvalidHeaderKeepsVersion(t *testing.T) {
+	s := fixture(t)
+	fakeUpdater(t, s)
+	if _, e := s.refreshMap(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	old := s.status(false).Source.SHA256
+	bad := "not a Mudlet map"
+	h := sha256.Sum256([]byte(bad))
+	s.upstream.client = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		body := bad
+		if r.URL.String() == releaseAPI {
+			body = fmt.Sprintf(`{"tag_name":"1.0.0","assets":[{"id":43,"name":"map_master3.dat","size":%d,"digest":"sha256:%x"}]}`, len(bad), h)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	if _, e := s.refreshMap(context.Background()); e == nil {
+		t.Fatal("bad header accepted")
+	}
+	if s.status(false).Source.SHA256 != old {
+		t.Fatal("map replaced")
 	}
 }

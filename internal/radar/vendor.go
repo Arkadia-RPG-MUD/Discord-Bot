@@ -1,0 +1,4 @@
+package radar
+
+// Pinned, locally installed browser builds. No network imports in the browser.
+const importMap = `{"imports":{"mudlet-map-renderer":"/radar/vendor/mudlet-map-renderer/dist/index.mjs","mudlet-map-binary-reader":"/radar/vendor/mudlet-map-binary-reader/dist/index.js","konva":"/radar/vendor/konva/lib/index.js","qtdatastream-web":"/radar/vendor/qtdatastream-web/dist/index.js","qtdatastream-web/types":"/radar/vendor/qtdatastream-web/dist/src/types.js","qtdatastream-web/buffer":"/radar/vendor/qtdatastream-web/dist/src/buffer.js","qtdatastream-web/bytes":"/radar/vendor/qtdatastream-web/dist/src/bytes.js","qtdatastream-web/util":"/radar/vendor/qtdatastream-web/dist/src/util.js","qtdatastream-web/serialization":"/radar/vendor/qtdatastream-web/dist/src/serialization.js","qtdatastream-web/io":"/radar/vendor/qtdatastream-web/dist/src/io.js","qtdatastream-web/":"/radar/vendor/qtdatastream-web/dist/src/"}}`

@@ -6,14 +6,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,29 +30,9 @@ var script []byte
 //go:embed radar.css
 var style []byte
 
-type Room struct {
-	ID    int    `json:"id"`
-	Area  int    `json:"area"`
-	X     int    `json:"x"`
-	Y     int    `json:"y"`
-	Z     int    `json:"z"`
-	Name  string `json:"name"`
-	Exits []int  `json:"exits"`
-}
-type Area struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-}
-type Map struct {
-	Areas  []Area     `json:"areas"`
-	Rooms  []Room     `json:"rooms"`
-	Source *MapSource `json:"source,omitempty"`
-}
 type Player struct {
 	Name    string    `json:"name"`
 	RoomID  int       `json:"room_id"`
-	Area    int       `json:"area"`
-	Z       int       `json:"z"`
 	Updated time.Time `json:"updated"`
 }
 type update struct {
@@ -67,14 +48,11 @@ type Config struct {
 	MapFile, PlayersFile, ViewerUser, ViewerPassword, AdminUser, AdminPassword string
 	TTL                                                                        time.Duration
 	AutoUpdate                                                                 bool
-	Converter                                                                  string
+	VendorDir                                                                  string
 }
 type Service struct {
 	cfg          Config
 	credentials  map[[32]byte]string
-	rooms        map[int]Room
-	planes       map[[2]int][]Room
-	areas        []Area
 	mu           sync.Mutex
 	sessions     map[string]session
 	now          func() time.Time
@@ -103,7 +81,7 @@ func Open(c Config) (*Service, error) {
 	if c.TTL < 20*time.Second || c.TTL > 10*time.Minute || c.ViewerUser == "" || len(c.ViewerPassword) < 16 || c.ViewerUser == c.AdminUser || c.ViewerPassword == c.AdminPassword {
 		return nil, fmt.Errorf("radar: distinct viewer credentials (password >=16) and TTL 20–600s required")
 	}
-	s := &Service{cfg: c, credentials: map[[32]byte]string{}, rooms: map[int]Room{}, planes: map[[2]int][]Room{}, sessions: map[string]session{}, now: time.Now}
+	s := &Service{cfg: c, credentials: map[[32]byte]string{}, sessions: map[string]session{}, now: time.Now}
 	var players map[string]string
 	if e := readJSON(c.PlayersFile, 1<<20, &players); e != nil {
 		return nil, fmt.Errorf("radar players: %w", e)
@@ -121,86 +99,30 @@ func Open(c Config) (*Service, error) {
 		}
 		s.credentials[h] = name
 	}
-	var m Map
-	if e := readJSON(c.MapFile, 128<<20, &m); e != nil {
-		log.Printf("Radar cache unavailable: %v", e)
-		s.updateStatus.Message = "Brak lokalnej mapy; pobierz wydanie GitHub."
-	} else if idx, e := indexMap(m); e != nil {
-		log.Printf("Radar cache invalid: %v", e)
-		s.updateStatus.Message = "Lokalna mapa nieprawidlowa; pobierz wydanie GitHub."
-	} else {
-		s.installMap(idx, m.Source)
+	if c.VendorDir == "" {
+		s.cfg.VendorDir = "vendor/radar"
 	}
-	s.upstream = newMapUpdater(c)
+	if _, e := os.Stat(filepath.Join(s.cfg.VendorDir, "mudlet-map-renderer/dist/index.mjs")); e != nil {
+		log.Print("Radar browser renderer missing: run scripts/install-radar-renderer.sh")
+	}
+	if strings.HasSuffix(strings.ToLower(s.cfg.MapFile), ".json") {
+		s.cfg.MapFile = filepath.Join(filepath.Dir(s.cfg.MapFile), "map_master3.dat")
+	}
+	if e := s.loadCache(); e != nil {
+		log.Printf("Radar DAT cache unavailable: %v", e)
+		s.updateStatus.Message = "Brak lokalnej mapy DAT; pobierz wydanie GitHub."
+	}
+	s.upstream = newMapUpdater()
 	return s, nil
-}
-
-type mapIndex struct {
-	rooms  map[int]Room
-	planes map[[2]int][]Room
-	areas  []Area
-}
-
-func indexMap(m Map) (mapIndex, error) {
-	idx := mapIndex{rooms: map[int]Room{}, planes: map[[2]int][]Room{}}
-	if len(m.Rooms) == 0 || len(m.Rooms) > 500000 || len(m.Areas) > 50000 {
-		return idx, fmt.Errorf("radar: invalid room/area count")
-	}
-	areaIDs := map[int]bool{}
-	for _, a := range m.Areas {
-		if areaIDs[a.ID] {
-			return idx, fmt.Errorf("radar: duplicate area %d", a.ID)
-		}
-		areaIDs[a.ID] = true
-		idx.areas = append(idx.areas, a)
-	}
-	for _, r := range m.Rooms {
-		if r.ID <= 0 || r.X < -1000000 || r.X > 1000000 || r.Y < -1000000 || r.Y > 1000000 || r.Z < -10000 || r.Z > 10000 {
-			return idx, fmt.Errorf("radar: invalid room %d", r.ID)
-		}
-		if _, ok := idx.rooms[r.ID]; ok {
-			return idx, fmt.Errorf("radar: duplicate room %d", r.ID)
-		}
-		if !areaIDs[r.Area] {
-			areaIDs[r.Area] = true
-			idx.areas = append(idx.areas, Area{r.Area, fmt.Sprintf("Area %d", r.Area)})
-		}
-		idx.rooms[r.ID] = r
-		p := [2]int{r.Area, r.Z}
-		idx.planes[p] = append(idx.planes[p], r)
-	}
-	sort.Slice(idx.areas, func(i, j int) bool { return idx.areas[i].Name < idx.areas[j].Name })
-	return idx, nil
-}
-
-// Caller holds mu (or service has not yet been published).
-func (s *Service) installMap(idx mapIndex, source *MapSource) {
-	s.rooms, s.planes, s.areas, s.source = idx.rooms, idx.planes, idx.areas, source
-	s.revision++
-	for name, v := range s.sessions {
-		if v.Player == nil {
-			continue
-		}
-		if room, ok := s.rooms[v.Player.RoomID]; ok {
-			p := *v.Player
-			p.Area, p.Z = room.Area, room.Z
-			v.Player = &p
-		} else {
-			v.Player = nil
-		}
-		s.sessions[name] = v
-	}
 }
 func (s *Service) Summary() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	version := "local export"
+	version := "not loaded"
 	if s.source != nil {
 		version = s.source.Tag
-	} else if len(s.rooms) == 0 {
-		version = "not loaded"
 	}
-	return fmt.Sprintf("%d rooms, %d areas, %d configured players; TTL %s; map %s", len(s.rooms), len(s.areas), len(s.credentials), s.cfg.TTL, version)
+	return fmt.Sprintf("%d configured players; TTL %s; DAT map %s", len(s.credentials), s.cfg.TTL, version)
 }
 
 // RegisterDisabled distinguishes a disabled module from a missing proxy route.
@@ -224,8 +146,8 @@ func (s *Service) Register(m *http.ServeMux) {
 	m.HandleFunc("/radar/radar.css", s.web)
 	m.HandleFunc("/api/v1/map/position", s.position)
 	m.HandleFunc("/api/v1/map/players", s.web)
-	m.HandleFunc("/api/v1/map/areas", s.web)
-	m.HandleFunc("/api/v1/map/rooms", s.web)
+	m.HandleFunc("/radar/map_master3.dat", s.web)
+	m.HandleFunc("/radar/vendor/", s.web)
 }
 func eq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func common(w http.ResponseWriter) {
@@ -272,13 +194,12 @@ func (s *Service) position(w http.ResponseWriter, r *http.Request) {
 	}
 	next := session{Seq: u.Seq}
 	if *u.Active {
-		room, found := s.rooms[u.RoomID]
-		if !found {
-			s.sessions[name] = next
-			http.Error(w, "unknown room; update server map", 422)
+		if u.RoomID <= 0 || u.RoomID > 2147483647 {
+			http.Error(w, "invalid room id", 400)
 			return
 		}
-		next.Player = &Player{name, room.ID, room.Area, room.Z, now}
+		// Binary map is decoded in the viewer; unknown IDs are shown as unmapped.
+		next.Player = &Player{Name: name, RoomID: u.RoomID, Updated: now}
 	}
 	s.sessions[name] = next
 	jsonOut(w, map[string]bool{"ok": true})
@@ -303,7 +224,8 @@ func (s *Service) snapshot() []Player {
 }
 func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	common(w)
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+	hash := sha256.Sum256([]byte(importMap))
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	u, p, ok := r.BasicAuth()
 	admin := ok && s.isAdmin(u, p)
 	if r.URL.Path == "/radar/admin" && !admin {
@@ -324,6 +246,7 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	case "/radar", "/radar/", "/radar/admin":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		html := strings.ReplaceAll(string(page), "__ARKADIA_VERSION__", buildinfo.Version())
+		html = strings.ReplaceAll(html, "__IMPORT_MAP__", importMap)
 		updateHidden, linkHidden := "hidden", ""
 		if admin {
 			updateHidden, linkHidden = "", "hidden"
@@ -341,43 +264,36 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, s.snapshot())
 	case "/api/v1/map/status":
 		jsonOut(w, s.status(admin))
-	case "/api/v1/map/areas":
-		s.mu.Lock()
-		areas, planes := s.areas, s.planes
-		s.mu.Unlock()
-		type info struct {
-			Area
-			Levels []int `json:"levels"`
-		}
-		out := make([]info, 0, len(areas))
-		levels := map[int][]int{}
-		for k := range planes {
-			levels[k[0]] = append(levels[k[0]], k[1])
-		}
-		for _, a := range areas {
-			l := levels[a.ID]
-			if len(l) > 0 {
-				sort.Ints(l)
-				out = append(out, info{a, l})
-			}
-		}
-		jsonOut(w, out)
-	case "/api/v1/map/rooms":
-		a, e := strconv.Atoi(r.URL.Query().Get("area"))
-		z, e2 := strconv.Atoi(r.URL.Query().Get("z"))
-		if e != nil || e2 != nil {
-			http.Error(w, "area and z required", 400)
-			return
-		}
-		s.mu.Lock()
-		rooms, ok := s.planes[[2]int{a, z}]
-		s.mu.Unlock()
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		jsonOut(w, rooms)
+	case "/radar/map_master3.dat":
+		s.serveMap(w, r)
+
 	default:
+		if strings.HasPrefix(r.URL.Path, "/radar/vendor/") {
+			s.serveVendor(w, r)
+			return
+		}
 		http.NotFound(w, r)
 	}
+}
+
+// Only installed browser modules; never serve configuration or directory listings.
+func (s *Service) serveVendor(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/radar/vendor/")
+	if !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Clean(rel)) != rel || !(strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".mjs")) {
+		http.NotFound(w, r)
+		return
+	}
+	f, e := os.Open(filepath.Join(s.cfg.VendorDir, filepath.FromSlash(rel)))
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }

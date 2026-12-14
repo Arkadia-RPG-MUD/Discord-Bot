@@ -3,6 +3,7 @@ package radar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,6 +27,7 @@ type MapSource struct {
 	Tag       string    `json:"tag"`
 	AssetID   int64     `json:"asset_id"`
 	SHA256    string    `json:"sha256"`
+	Size      int64     `json:"size"`
 	Published time.Time `json:"published_at"`
 	Installed time.Time `json:"installed_at"`
 }
@@ -39,8 +40,7 @@ type UpdateStatus struct {
 type mapStatus struct {
 	UpdateStatus
 	Source     *MapSource `json:"source"`
-	Rooms      int        `json:"rooms"`
-	Areas      int        `json:"areas"`
+	Ready      bool       `json:"ready"`
 	Revision   uint64     `json:"revision"`
 	CanUpdate  bool       `json:"can_update"`
 	AutoUpdate bool       `json:"auto_update"`
@@ -58,34 +58,16 @@ type release struct {
 	Prerelease bool           `json:"prerelease"`
 	Assets     []releaseAsset `json:"assets"`
 }
-type mapUpdater struct {
-	client  *http.Client
-	convert func(context.Context, string, string) error
-}
+type mapUpdater struct{ client *http.Client }
 
-func newMapUpdater(c Config) *mapUpdater {
-	converter := c.Converter
-	if converter == "" {
-		converter = "scripts/map-converter/convert.mjs"
-	}
+func newMapUpdater() *mapUpdater {
 	return &mapUpdater{client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		h := r.URL.Hostname()
 		if len(via) >= 5 || r.URL.Scheme != "https" || (h != "github.com" && h != "api.github.com" && h != "release-assets.githubusercontent.com" && h != "objects.githubusercontent.com" && h != "github-releases.githubusercontent.com") {
 			return fmt.Errorf("unexpected GitHub redirect")
 		}
 		return nil
-	}}, convert: func(ctx context.Context, in, out string) error {
-		// No bot token, API key or passwords in the child process environment.
-		cmd := exec.CommandContext(ctx, "node", converter, in, out)
-		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "NODE_OPTIONS=--max-old-space-size=512"}
-		// The converter reports only a count on success, error details go to the journal.
-		cmd.Stdout = io.Discard
-		cmd.Stderr = os.Stderr
-		if e := cmd.Run(); e != nil {
-			return fmt.Errorf("map converter failed (install Node.js and npm dependency): %w", e)
-		}
-		return nil
-	}}
+	}}}
 }
 func (u *mapUpdater) get(ctx context.Context, address string) (*http.Response, error) {
 	r, e := http.NewRequestWithContext(ctx, "GET", address, nil)
@@ -149,7 +131,7 @@ func (s *Service) isAdmin(u, p string) bool {
 func (s *Service) status(admin bool) mapStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return mapStatus{s.updateStatus, s.source, len(s.rooms), len(s.areas), s.revision, admin, s.cfg.AutoUpdate}
+	return mapStatus{s.updateStatus, s.source, s.source != nil, s.revision, admin, s.cfg.AutoUpdate}
 }
 
 // StartUpdate runs one bounded update. It returns immediately so HTTP handlers
@@ -174,7 +156,7 @@ func (s *Service) StartUpdate() bool {
 		s.updateStatus.Checked = time.Now().UTC()
 		s.updateStatus.Failed = e != nil
 		if e != nil {
-			if len(s.rooms) > 0 {
+			if s.source != nil {
 				s.updateStatus.Message = "Aktualizacja nieudana. Dotychczasowa mapa pozostaje bez zmian; sprawdz logi."
 			} else {
 				s.updateStatus.Message = "Aktualizacja nieudana. Brak lokalnej mapy; sprawdz logi."
@@ -201,10 +183,12 @@ func (s *Service) refreshMap(ctx context.Context) (string, error) {
 	old := s.source
 	s.mu.Unlock()
 	if old != nil && old.Tag == rel.Tag && old.AssetID == asset.ID && (asset.Digest == "" || strings.EqualFold(asset.Digest, "sha256:"+old.SHA256)) {
-		return "Mapa aktualna: " + rel.Tag, nil
+		if st, err := os.Stat(s.binaryPath(old.SHA256)); err == nil && st.Size() == old.Size {
+			return "Mapa aktualna: " + rel.Tag, nil
+		}
 	}
 	s.mu.Lock()
-	s.updateStatus.Message = "Pobieranie i konwersja mapy " + rel.Tag + "..."
+	s.updateStatus.Message = "Pobieranie mapy DAT " + rel.Tag + "..."
 	s.mu.Unlock()
 	dir := filepath.Dir(s.cfg.MapFile)
 	if e = os.MkdirAll(dir, 0700); e != nil {
@@ -216,7 +200,6 @@ func (s *Service) refreshMap(ctx context.Context) (string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	dat := filepath.Join(tmp, assetName)
-	out := filepath.Join(tmp, "converted.json")
 	resp, e := u.get(ctx, assetRoot+url.PathEscape(rel.Tag)+"/"+assetName)
 	if e != nil {
 		return "", e
@@ -229,6 +212,9 @@ func (s *Service) refreshMap(ctx context.Context) (string, error) {
 	hash := sha256.New()
 	n, e := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, maxBinary+1))
 	resp.Body.Close()
+	if e == nil {
+		e = f.Sync()
+	}
 	closeErr := f.Close()
 	if e != nil {
 		return "", e
@@ -243,25 +229,17 @@ func (s *Service) refreshMap(ctx context.Context) (string, error) {
 	if asset.Digest != "" && !strings.EqualFold(asset.Digest, "sha256:"+digest) {
 		return "", fmt.Errorf("map checksum mismatch")
 	}
-	if e = u.convert(ctx, dat, out); e != nil {
+	if e = checkHeader(dat); e != nil {
 		return "", e
 	}
-	var m Map
-	if e = readJSON(out, 128<<20, &m); e != nil {
-		return "", e
-	}
-	idx, e := indexMap(m)
+	source := &MapSource{Tag: rel.Tag, AssetID: asset.ID, SHA256: digest, Size: n, Published: rel.Published, Installed: time.Now().UTC()}
+	// The immutable binary is installed before the manifest. The manifest is the commit point.
+	meta := filepath.Join(tmp, "manifest.json")
+	f, e = os.OpenFile(meta, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return "", e
 	}
-	m.Source = &MapSource{Tag: rel.Tag, AssetID: asset.ID, SHA256: digest, Published: rel.Published, Installed: time.Now().UTC()}
-	// Persist version and converted map together; a failed check never replaces the cache.
-	cache := filepath.Join(tmp, "cache.json")
-	f, e = os.OpenFile(cache, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if e != nil {
-		return "", e
-	}
-	e = json.NewEncoder(f).Encode(m)
+	e = json.NewEncoder(f).Encode(source)
 	if e == nil {
 		e = f.Sync()
 	}
@@ -275,18 +253,98 @@ func (s *Service) refreshMap(ctx context.Context) (string, error) {
 	if e = ctx.Err(); e != nil {
 		return "", e
 	}
-	if e = os.Rename(cache, s.cfg.MapFile); e != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e = os.Rename(dat, s.binaryPath(digest)); e != nil {
 		return "", e
 	}
-	s.mu.Lock()
-	s.installMap(idx, m.Source)
-	s.mu.Unlock()
-	// Best effort directory fsync, after rename both RAM and disk point to the new map.
+	syncDir(dir)
+	if e = os.Rename(meta, s.cfg.MapFile+".meta.json"); e != nil {
+		return "", e
+	}
+	syncDir(dir)
+	s.source = source
+	s.revision++
+	// Keep prior versions on disk for recovery and clients already downloading them.
+	return "Zainstalowano mape " + rel.Tag, nil
+}
+
+var validDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (s *Service) binaryPath(digest string) string { return s.cfg.MapFile + "." + digest + ".dat" }
+func syncDir(dir string) {
 	if d, e := os.Open(dir); e == nil {
 		_ = d.Sync()
 		_ = d.Close()
 	}
-	return "Zainstalowano mape " + rel.Tag, nil
+}
+func checkHeader(path string) error {
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	var v uint32
+	if e = binary.Read(f, binary.BigEndian, &v); e != nil {
+		return e
+	}
+	if v < 16 || v > 20 {
+		return fmt.Errorf("unsupported Mudlet DAT version %d", v)
+	}
+	return nil
+}
+func (s *Service) loadCache() error {
+	var m MapSource
+	if e := readJSON(s.cfg.MapFile+".meta.json", 64<<10, &m); e != nil {
+		return e
+	}
+	if !validDigest.MatchString(m.SHA256) || !validTag.MatchString(m.Tag) || m.Size < 4 || m.Size > maxBinary {
+		return fmt.Errorf("invalid map manifest")
+	}
+	path := s.binaryPath(m.SHA256)
+	if e := checkHeader(path); e != nil {
+		return e
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(f, maxBinary+1))
+	if e != nil {
+		return e
+	}
+	if n != m.Size || hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
+		return fmt.Errorf("map cache checksum mismatch")
+	}
+	s.source = &m
+	s.revision++
+	return nil
+}
+func (s *Service) serveMap(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	source := s.source
+	if source == nil {
+		s.mu.Unlock()
+		http.Error(w, "DAT map not installed", 503)
+		return
+	}
+	if want := r.URL.Query().Get("sha"); want != "" && want != source.SHA256 {
+		s.mu.Unlock()
+		http.Error(w, "map version changed; refresh status", 409)
+		return
+	}
+	f, e := os.Open(s.binaryPath(source.SHA256))
+	s.mu.Unlock()
+	if e != nil {
+		http.Error(w, "map unavailable", 503)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("ETag", `"`+source.SHA256+`"`)
+	http.ServeContent(w, r, assetName, source.Installed, f)
 }
 func (s *Service) updateHTTP(w http.ResponseWriter, r *http.Request) {
 	common(w)

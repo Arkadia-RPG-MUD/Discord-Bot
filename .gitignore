@@ -6,3 +6,6 @@
 /.deploy.lock
 
 /scripts/map-converter/node_modules/
+
+/vendor/radar/
+/vendor/.radar.*/

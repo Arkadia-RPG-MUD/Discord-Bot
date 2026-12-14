@@ -122,7 +122,7 @@ func main() {
 		if err != nil {
 			log.Fatal("RADAR_MAP_AUTO_UPDATE: expected true or false")
 		}
-		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/radar-map.json"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, Converter: env("RADAR_MAP_CONVERTER", "scripts/map-converter/convert.mjs")})
+		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/map_master3.dat"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, VendorDir: env("RADAR_VENDOR_DIR", "vendor/radar")})
 		if err != nil {
 			log.Fatal(err)
 		}

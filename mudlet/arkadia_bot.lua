@@ -3,6 +3,7 @@
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
+ArkadiaBot.version = "0.7.1"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -63,6 +64,19 @@ function ArkadiaBot.add(kind, name, taken_at, hours, allies, location)
 end
 
 function ArkadiaBot.command(module, command, raw)
+  if module == "info" and command == "version" then
+    out("\n[bot] Mudlet script v" .. ArkadiaBot.version .. "\n")
+    ArkadiaBot.request("info", "version", {})
+    return
+  end
+  if module == "map" then
+    if not ArkadiaRadar then echo("\n[radar] Zainstaluj arkadia_radar.lua.\n"); return end
+    if command == "on" then ArkadiaRadar.start()
+    elseif command == "off" then ArkadiaRadar.stop()
+    elseif command == "status" then ArkadiaRadar.status()
+    else echo("\n[radar] Komendy: on, off, status.\n") end
+    return
+  end
   local parts = {}
   for piece in ((raw or "") .. "|"):gmatch("(.-)|") do
     parts[#parts+1] = piece:match("^%s*(.-)%s*$")

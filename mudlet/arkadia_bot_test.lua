@@ -18,3 +18,13 @@ done({{name='żółty klucz',kind='key',region='Ishtar',description='Łódź',lo
 done({id='a',name='żółty klucz',kind='key',status='active',owner='WKS',expires_local='2026-12-15 12:00'})
 ArkadiaBot.command('other','list','');ArkadiaBot.command('timer','bad','');ArkadiaBot.request('timer','list',{});ArkadiaBot.onError(nil,'err',ArkadiaBot.url)
 assert(color=='default'); print('Lua ASCII, row colors, links, errors: PASS')
+local request
+function postHTTP(body,url,headers) request=body end
+yajl.to_string=function(data) return data end
+ArkadiaBot.token='test-token'
+ArkadiaBot.command('info','version','')
+assert(request.module=='info' and request.command=='version')
+done('Arkadia Bot v0.7.1')
+assert(table.concat(output):find('Mudlet script v0.7.1',1,true))
+assert(table.concat(output):find('Arkadia Bot v0.7.1',1,true))
+print('Lua version request: PASS')

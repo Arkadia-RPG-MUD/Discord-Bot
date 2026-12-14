@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
@@ -146,6 +147,29 @@ func TestCatalogEditorWebOnly(t *testing.T) {
 	params.Set("revision", saved.Revision())
 	params.Set("location_id", "invalid")
 	if w := post(true, true); !strings.Contains(w.Body.String(), "dodatnią liczbą") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestRunningVersion(t *testing.T) {
+	store, _ := timer.Open(filepath.Join(t.TempDir(), "db.json"))
+	r := core.New()
+	r.Register(buildinfo.Service{})
+	r.Register(&timer.Service{Store: store, Config: timer.Config{Guild: "WKS", Zone: time.UTC, KeyHours: 120, MagicHours: 120}, Now: time.Now})
+	m := http.NewServeMux()
+	Handler{Router: r, User: "a", Password: "p", Token: "t", Zone: time.UTC}.Register(m)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.SetBasicAuth("a", "p")
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), buildinfo.Version()) || !strings.Contains(w.Body.String(), "Radar wyłączony") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	req = httptest.NewRequest("POST", "/api/v1/command", strings.NewReader(`{"module":"info","command":"version","params":{}}`))
+	req.Header.Set("Authorization", "Bearer t")
+	w = httptest.NewRecorder()
+	m.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), buildinfo.Version()) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

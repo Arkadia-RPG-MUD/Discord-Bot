@@ -2,3 +2,5 @@
 /data/
 /arkadiabot
 *.tmp
+
+/.deploy.lock

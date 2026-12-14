@@ -1,15 +1,18 @@
 package main
 
 import (
+	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/discord"
+	"arkadia-bot/internal/radar"
 	"arkadia-bot/internal/timer"
 	"arkadia-bot/internal/webui"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -36,6 +39,11 @@ func hours(k string, d int) int {
 	return n
 }
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println("Arkadia Bot " + buildinfo.Version())
+		return
+	}
+	log.Printf("Arkadia Bot %s", buildinfo.Version())
 	if len(os.Args) > 1 && os.Args[1] == "register-discord" {
 		if e := discord.Register(context.Background(), os.Getenv("DISCORD_APP_ID"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_BOT_TOKEN")); e != nil {
 			log.Fatal(e)
@@ -96,11 +104,44 @@ func main() {
 		log.Fatal(err)
 	}
 	router := core.New()
+	router.Register(buildinfo.Service{})
 	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
 	var board *discord.Board
 	mux := http.NewServeMux()
-	webui.Handler{Router: router, Catalog: cat, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	radarEnabled, e := strconv.ParseBool(strings.ToLower(strings.TrimSpace(env("RADAR_ENABLED", "false"))))
+	if e != nil {
+		log.Fatal("RADAR_ENABLED: expected true or false")
+	}
+	if radarEnabled {
+		ttl, err := strconv.Atoi(env("RADAR_TTL_SECONDS", "90"))
+		if err != nil || ttl < 20 || ttl > 600 {
+			log.Fatal("RADAR_TTL_SECONDS: 20–600")
+		}
+		rs, err := radar.Open(radar.Config{MapFile: env("RADAR_MAP_FILE", "data/radar-map.json"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second})
+		if err != nil {
+			log.Fatal(err)
+		}
+		rs.Register(mux)
+		log.Printf("Radar enabled: /radar; %s", rs.Summary())
+	} else {
+		log.Print("Radar disabled: set RADAR_ENABLED=true in the service environment")
+		radar.RegisterDisabled(mux)
+	}
+	webui.Handler{RadarEnabled: radarEnabled, Router: router, Catalog: cat, User: env("WEB_USER", "admin"), Password: pass, Token: token, Guild: guild, Zone: zone}.Register(mux)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Arkadia-Version", buildinfo.Version())
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "GET required", 405)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		fmt.Fprintln(w, "Arkadia Bot "+buildinfo.Version())
+	})
 	if pk := os.Getenv("DISCORD_PUBLIC_KEY"); pk != "" {
 		key, e := hex.DecodeString(pk)
 		if e != nil || len(key) != ed25519.PublicKeySize {

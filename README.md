@@ -1,6 +1,63 @@
-# Arkadia Bot — framework gildii v0.6.3
+# Arkadia Bot — framework gildii v0.7.0
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki, bez Node.js i bez osobnej usługi bazy danych.
+
+## v0.7.0 — radar (moduł Mapa)
+
+Radar działa w tym samym procesie Go, ale ma niezależne endpointy i uprawnienia. Domyślnie wyłączony. Udostępniane są wyłącznie bieżące lokacje postaci uczestników; nie ma historii ruchu, żadnych danych GPS ani publikacji pozycji na Discordzie. Dane pozycji są w RAM, przeterminowane znikają z listy po TTL, restart zeruje listę. Każdy gracz musi świadomie włączyć radar po zalogowaniu do gry.
+
+### 1. Mapa
+
+W Mudlecie z aktualną mapą Arkadii (wspólne ID lokacji dla wszystkich uczestników) utwórz tymczasowy Script i wklej `mudlet/export_radar_map.lua`. Wpisz `lua exportArkadiaRadarMap()` w konsoli Mudleta. Powstanie plik `radar-map.json` w katalogu profilu Mudleta; ścieżka pojawi się w konsoli. Skopiuj go na Ubuntu do `/home/discord/arkadia-bot/data/radar-map.json`. Możesz też załadować mapę `.dat` Delwinga do osobnego profilu Mudleta i wyeksportować w ten sam sposób; nie zastępuj własnej mapy bez kopii. Używaj wersji mapy zgodnej z mapą uczestników. Eksport zawiera strefy, ID, współrzędne i zwykłe wyjścia, nie pozycje użytkowników. Przy aktualizacji mapy powtórz eksport i zrestartuj usługę.
+
+Radar renderuje własną, uproszczoną mapę SVG (strefa i poziom z). Nie używa iframe publicznej mapy i nie wysyła do niej pozycji. Klikalny link do Delwinga otwiera wybrane ID, czyli przekazuje je zewnętrznej stronie dopiero przy świadomym kliknięciu. Brakujące ID na serwerze odrzucane są kodem 422 i stary znacznik znika. Nie ma jeszcze pełnej oprawy graficznej ani wszystkich specjalnych wyjść mapy Delwinga.
+
+### 2. Konta uczestników
+
+Utwórz `data/radar-players.json` z mapowaniem nazwy postaci na indywidualny, losowy token. Wygeneruj każdy token osobno przez `openssl rand -hex 32`. Przykład struktury (podmień oba placeholdery):
+
+```json
+{"Obsydian":"TOKEN_OBSYDIAN", "Dymes":"TOKEN_DYMES"}
+```
+
+`chmod 600 data/radar-players.json`. Plik musi być czytelny dla użytkownika usługi (`felixd` w aktualnym wdrożeniu). Nie dodawaj go do Git ani nie przesyłaj publicznie. Każdy token tylko do jednej postaci, nie używaj API_TOKEN timerów, hasła WWW ani tokenu Discorda. Nazwa postaci jest przypisana na serwerze, nie podawana przez klienta. Zmiana listy uczestników wymaga restartu usługi. Token uczestnika pozwala tylko aktualizować jego własną pozycję; nie daje dostępu do odczytu radaru ani timerów. Nie jest to kryptograficzny dowód pozycji w grze: klient zgłasza ID samodzielnie.
+
+### 3. .env
+
+Dopisz do istniejącego pliku (w aktualnym wdrożeniu `/home/discord/arkadia-bot/.env`):
+
+```ini
+RADAR_ENABLED=true
+RADAR_MAP_FILE=data/radar-map.json
+RADAR_PLAYERS_FILE=data/radar-players.json
+RADAR_VIEW_USER=radar
+RADAR_VIEW_PASSWORD=WPISZ_ODREBNE_LOSOWE_HASLO
+RADAR_TTL_SECONDS=90
+```
+
+Wygeneruj hasło `openssl rand -hex 32`; musi mieć minimum 16 znaków i różnić się od hasła administratora. RADAR_VIEW_USER też musi być inny niż WEB_USER. Hasło radaru daje wyłącznie dostęp do `/radar` i jego API odczytu, nie do panelu administracyjnego. Administrator może otworzyć radar swoim loginem. Hasło współdzielone dla uprawnionych czytelników to rozwiązanie MVP, bez integracji Discord OAuth. Rotuj je po odejściu członka gildii. Dostęp wyłącznie przez istniejący HTTPS reverse proxy; nie udostępniaj portu Go bezpośrednio. Zegar klienta i serwera powinien być zsynchronizowany (aktualizacje spoza okna ±2 min są odrzucane).
+
+### 4. Mudlet uczestnika
+
+W osobnym Script poza pakietem Arkadii wklej `mudlet/arkadia_radar.lua`, zmień `url` na właściwy HTTPS adres `/api/v1/map/position` i wpisz własny token. Dla integracji z istniejącym aliasem `/bot` podmień również `mudlet/arkadia_bot.lua`, zachowując URL oraz token timerów. Nowy skrypt można też stosować samodzielnie przez `/radar on`, `/radar off`, `/radar status` (automatyczny alias). Po zalogowaniu do gry:
+
+```
+/bot map on
+/bot map status
+/bot map off
+```
+
+Skrypt odczytuje getPlayerRoom() co 0,5 s; wysyła zmianę ID i heartbeat co 20 s, nie wysyła komend do gry. Sprawdza getConnectionInfo(), przerywa przy rozłączeniu, zamknięciu profilu oraz ponownym połączeniu. Na nową sesję wymagane jest ponowne opt-in. Przy braku potwierdzonego połączenia/odpowiedzi znacznik znika maksymalnie po TTL liczonym od ostatniego przyjętego raportu. Używa zegara getEpoch(), a serwer odrzuca spóźnione aktualizacje w ramach życia procesu. Nie ustalono dedykowanego eventu konkretnej wersji skryptów Arkadii; odczyt stanu mappera trzeba sprawdzić w działającym Mudlecie (`lua echo(tostring(getPlayerRoom()))` podczas ruchu). Czyste ASCII w komunikatach. Mudlet 4.12+.
+
+### 5. Uruchomienie i WWW
+
+`go test -race ./...`, `go vet ./...`, `make build`, restart istniejącej usługi. Aktualizacja nie wymaga zmiany komend Discorda ani usługi systemd, o ile wskazane pliki są czytelne i proxy przekazuje wszystkie ścieżki. Zakładka Radar pojawi się w panelu WWW po włączeniu. Bezpośredni adres: `https://TWOJA_DOMENA/radar`.
+
+Mapa pokazuje wszystkich aktywnych uczestników w wybranej strefie i na wybranym poziomie; panel boczny pokazuje także osoby w pozostałych strefach. Kliknięcie gracza przełącza strefę/poziom, opcjonalne śledzenie centruje mapę po jego ruchu. Gracze w jednej lokacji mają wspólny znacznik z nazwami. Aktualizacja co 2 s przez HTTP (bez WebSocket). Można zmieniać skalę, przesuwać mapę i kliknąć ID, aby otworzyć mapę Delwinga. Brak połączenia z API usuwa wyświetlane pozycje.
+
+Endpointy: `POST /api/v1/map/position` z Bearer tokenem uczestnika, JSON `{"active":true,"room_id":123,"seq":1700000000000}` (seq to bieżące milisekundy Unix, monotoniczne w ramach klienta), `active:false` wyłącza pozycję. `GET /api/v1/map/players`, `/areas`, `/rooms?area=1&z=0` pod tym samym prefiksem wymagają Basic Auth radaru lub administratora. Aktualizacje nie przechodzą przez ogólny router timerów, żeby wspólny API_TOKEN nie umożliwiał podszywania się pod uczestników. Wersja MVP nie wprowadza komend Discorda dla mapy. Należy potwierdzić zgodność udostępniania pozycji z zasadami gry przed użyciem przez gildię.
+
+Źródła techniczne: https://github.com/Delwing/arkadia-mapa, https://github.com/Delwing/mudlet-map-renderer, https://wiki.mudlet.org/w/Manual:Mapper_Functions, https://wiki.mudlet.org/w/Manual:Networking_Functions. Kod radaru jest własny, nie dołączono obcych map ani bibliotek. Testy Go i mock Mudleta nie zastępują testu z rzeczywistą mapą i klientem.
 
 ## Aktualizacja v0.5.1 → v0.6: alarmy i Mudlet
 
@@ -272,3 +329,11 @@ Jeśli katalog zwraca dokładnie jeden wynik (klucz lub magię), bot pokazuje na
 Przy `DISCORD_BOARD_ENABLED=true` odpowiedzi na komendy są prywatne (ephemeral), `/bot timer list` zwraca link do wspólnego rejestru, a Board Worker aktualizuje jedną istniejącą publiczną wiadomość. Alarmy pozostają na dedykowanym kanale. Publiczna nawigacja wspólnego rejestru nadal jest dostępna dla osób widzących tę konkretną wiadomość; modyfikacje wymagają roli. W trybie starszych kart (board wyłączony, `DISCORD_PUBLIC_CARDS=true`) publiczne karty mogą pojawiać się tylko na `DISCORD_CHANNEL_ID`, poza nim odpowiedzi są prywatne. Nie tworzymy dodatkowych publicznych kart na innych kanałach.
 
 Nie zmieniono struktury komend ani formatu konfiguracji. Wystarczy przebudować i zrestartować aplikację. W razie braku komendy na danym kanale sprawdź ustawienia Discorda: Server Settings → Integrations → Arkadia Bot oraz uprawnienie Use Application Commands na kanale.
+
+## v0.7.1 — version and radar diagnostics
+
+- `./arkadiabot --version` (no .env required), `GET /version` (plain text), `GET /healthz` (unchanged `ok`, plus `X-Arkadia-Version` header), WWW and radar page, startup journal and `/bot info version` (Discord and Mudlet). Git builds include short revision and `.dirty` when Go reports local changes. Mudlet also prints its own script version.
+- Startup logs now explicitly report whether radar is enabled and, if enabled, room/area/player counts. `RADAR_ENABLED=true` must be set in the actual service environment. Invalid bool or invalid map/credentials still prevent startup. Disabled radar returns 503 rather than 404. Both `/radar` and `/radar/` are supported.
+- Check `curl -i http://127.0.0.1:8070/radar` (adjust port): 401 means enabled/authentication required, 503 disabled, 404 old build or wrong routing. Then `curl -u radar http://127.0.0.1:8070/api/v1/map/areas` (curl prompts for password). Verify public proxy routes `/radar`, `/radar/*`, `/api/v1/map/*`, `/version` and forwards Authorization. A 200 with no players is normal until someone opts in. Do not expose player positions publicly.
+- For an existing checkout-based systemd service, `bash scripts/deploy.sh` updates with fast-forward only, tests and builds a temporary binary and registers Discord commands before stopping the service. It atomically replaces the executable in that checkout, starts the service and prints status/logs. It assumes your trusted `.env` is Bash-compatible and that `ExecStart` points to this checkout. It deliberately does not overwrite your existing run.sh, configuration or data. No automatic rollback on failed service startup.
+- Re-register Discord commands once to expose `/bot info version`; replace `mudlet/arkadia_bot.lua`, preserving your configured URL/token. No change required to `arkadia_radar.lua` or existing data files.

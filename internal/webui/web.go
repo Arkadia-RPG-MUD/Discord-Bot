@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
@@ -18,6 +19,7 @@ import (
 var page string
 
 type Handler struct {
+	RadarEnabled                 bool
 	Router                       *core.Router
 	Catalog                      *catalog.Catalog
 	User, Password, Token, Guild string
@@ -167,11 +169,12 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }}).Parse(page))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = t.Execute(w, struct {
-		Guild, Error string
-		Items        []timer.View
-		Edit         *timer.View
-		View         string
-		Keys         []catalog.Entry
-		KeyEdit      *catalog.Entry
-	}{h.Guild, errText, v.([]timer.View), edit, view, keys, keyEdit})
+		Guild, Error, Version string
+		Items                 []timer.View
+		Edit                  *timer.View
+		View                  string
+		Keys                  []catalog.Entry
+		KeyEdit               *catalog.Entry
+		RadarEnabled          bool
+	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, h.RadarEnabled})
 }

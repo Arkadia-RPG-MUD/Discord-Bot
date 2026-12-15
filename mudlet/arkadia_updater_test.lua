@@ -1,4 +1,15 @@
--- Offline state-machine test, run with Mudlet-compatible Lua + bit32 + lfs.
+-- Offline state-machine test, run with Lua + lfs. Optional third argument:
+-- missing (no native bit library) or broken (invalid native bit library).
+local mode=arg[3]
+if mode=='missing' or mode=='broken' then
+  bit32=nil;bit=nil
+  if mode=='broken' then bit32={band=function() error('broken bit32') end} end
+  local originalRequire=require
+  function require(name)
+    if name=='bit' or name=='bit32' then error('unavailable '..name) end
+    return originalRequire(name)
+  end
+end
 local profile=assert(arg[1]);local output,events,timers,downloads={}, {}, {}, {}
 local ids,removed,installed=0,0,0
 local names={'ArkadiaBot.mpackage'}
@@ -37,18 +48,19 @@ end
 local u=boot()
 assert(u.sha256('')=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
 assert(u.sha256('abc')=='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+if mode=='missing' or mode=='broken' then assert(u.hashBackend()=='Lua') end
 assert(u.sha256(string.rep('a',1000))=='41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3')
 local f=assert(io.open('mudlet/ArkadiaBot.mpackage','rb'));local package=f:read('*a');f:close()
 local sum=u.sha256(package)..'  ArkadiaBot.mpackage\n'
 if arg[2] then assert(u.sha256(package)==arg[2]) end
 assert(#downloads==0);fire('sysLoadEvent',false);assert(#downloads==0)
 fire('sysLoadEvent',true);assert(#downloads==1);fire('sysLoadEvent',true);assert(#downloads==1)
-reply('0.9.0\n','latest/download/VERSION');assert(removed==0)
+reply('0.9.0\n','latest/download/VERSION');assert(removed==0 and u.latest=='0.9.0' and u.checkedAt and u.lastResult)
 fire('sysConnectionEvent');fire('sysLoadEvent',false);fire('sysLoadEvent',true);assert(#downloads==1)
 u.command('status');u.command('help');assert(#downloads==1)
 u.command('check');reply('0.10.0\n','latest/download/VERSION');assert(#downloads==2 and removed==0)
 u.command('now');reply('0.8.9\n','latest/download/VERSION');assert(removed==0)
-u.command('now');reply('bad\n','latest/download/VERSION');assert(removed==0)
+u.command('now');assert(u.latest==nil and u.checkedAt==nil);reply('bad\n','latest/download/VERSION');assert(removed==0 and u.latest==nil and u.lastResult:find('Nieprawidlowa',1,true))
 u.command('now');local d=downloads[#downloads];fire('sysDownloadError','404','other');assert(#downloads==5);fire('sysDownloadError','404',d.path);assert(removed==0)
 local function prepare(bad)
   u=ArkadiaBot.updater;u.command('now');local count=#downloads;u.command('now');assert(#downloads==count)
@@ -68,4 +80,4 @@ u=boot();u.check(true);local path=downloads[#downloads].path;local t;for _,fn in
 u.stop();assert(next(events)==nil and next(timers)==nil)
 u=boot();u.auto=false;local n2=#downloads;fire('sysLoadEvent',true);assert(#downloads==n2)
 u.command('check');assert(#downloads==n2+1);reply('0.9.0\n','latest/download/VERSION');u.stop()
-print('Updater: SHA-256, startup only, manual, no downgrade, errors, duplicate guard, rollback, cleanup PASS')
+print('Updater: SHA-256 ('..(mode or 'native')..'), startup only, manual, status, no downgrade, errors, duplicate guard, rollback, cleanup PASS')

@@ -1,6 +1,13 @@
-# Arkadia Bot — framework gildii v0.9.1
+# Arkadia Bot — framework gildii v0.9.2
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.2 — niezalezny SHA-256 w aktualizatorze Mudleta
+
+- SHA-256 dziala takze bez `bit32`, `bit`, `sha256sum` i zewnetrznych bibliotek: wbudowany fallback Lua. Weryfikacja nowej i poprzedniej paczki nadal jest obowiazkowa.
+- GitHub VERSION sprawdzany przed autotestem SHA-256; `/bot update status` pokazuje czas sprawdzenia i wynik, nie pozostawia starej wersji po nieudanym sprawdzeniu.
+- Oba workflow checkout korzystaja z v6 (obsluga Git SHA-256). Nie zmieniono protokolu API ani konfiguracji uzytkownika.
+- Po opublikowaniu v0.9.2: klient z problemem SHA-256 w v0.9.0/v0.9.1 wymaga jednorazowej recznej instalacji poprawionej paczki. Usun tylko stary pakiet (nie pliki profilu/konfiguracji), nastepnie zainstaluj `ArkadiaBot.mpackage` z Release. Dalsze aktualizacje przez `/bot update now` lub ladowanie profilu.
 
 ## v0.9.1 — ergonomiczny, responsywny panel WWW
 

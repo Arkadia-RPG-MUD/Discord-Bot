@@ -2,6 +2,8 @@
 -- This file is loaded after timer, radar and mob scripts.
 local B=ArkadiaBot
 if B.configAlias then pcall(killAlias,B.configAlias) end
+for _,id in pairs(B.shortAliases or {}) do pcall(killAlias,id) end
+B.shortAliases={}
 if B.packageHandler then pcall(killAnonymousEventHandler,B.packageHandler) end
 local file=getMudletHomeDir().."/arkadia_bot_config.json"
 local function validServer(s)
@@ -56,7 +58,20 @@ local function set(nextConfig)
 end
 local oldCommand=B.command
 -- Re-loading the package recreates B.command in arkadia_bot.lua, so this is not nested.
+local configHelp = "Konfiguracja:\n/bot config server URL\n/bot config token TOKEN\n/bot config status\n/bot config clear\n/bot config help\n/bot info version"
 function B.command(module,command,raw)
+  module=(module or "help"):lower()
+  command=(command or ""):lower()
+  if module=="config" and command=="help" then say(configHelp);return end
+  if module=="help" or command=="help" then
+    local target=module=="help" and "" or module
+    if C.server=="" or C.token=="" then
+      if target=="" or target=="info" then say(configHelp.."\n/bot help - pomoc po skonfigurowaniu konta")
+      else say("Najpierw skonfiguruj konto: /bot config help") end
+      return
+    end
+    return B.request("info","help",{module=target})
+  end
   if module~="config" then
     if C.server=="" or C.token=="" then
       if module=="info" and command=="version" then say("Mudlet script v"..B.version) else say("Najpierw ustaw /bot config server oraz /bot config token.") end
@@ -111,12 +126,31 @@ function B.uninstall()
     B[field]=nil
   end
   if B.configAlias then pcall(killAlias,B.configAlias);B.configAlias=nil end
+  for _,id in pairs(B.shortAliases or {}) do pcall(killAlias,id) end
+  B.shortAliases={}
   B.uninstall=nil
 end
--- All user commands pass through this single owned alias. The old manual
--- /bot alias, if present, must be disabled by the user in the Alias editor.
-B.configAlias=tempAlias("^/bot\\s+(\\w+)\\s+(\\w+)(?:\\s+(.*))?$",function() B.command(matches[2],matches[3],matches[4] or "") end)
+-- Three disjoint aliases, all dispatch through B.command. No second module handler.
+-- Keep old manual aliases disabled in the profile.
+B.configAlias=tempAlias("^/bot(?:\\s+(.*))?\\s*$",function()
+  local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
+  local module,rest=raw:match("^(%S+)%s*(.*)$")
+  if not module or module=="help" then B.command("help","","");return end
+  local command,args=rest:match("^(%S+)%s*(.*)$")
+  B.command(module,command or "help",args or "")
+end)
+B.shortAliases.radar=tempAlias("^/radar(?:\\s+(.*))?$",function()
+  local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
+  B.command("map",raw=="" and "status" or raw,"")
+end)
+B.shortAliases.mob=tempAlias("^/mob(?:\\s+(.*))?$",function()
+  local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
+  local cmd,args=raw:match("^(%S+)%s*(.*)$")
+  local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true}
+  if cmd and commands[cmd] then B.command("mob",cmd,args)
+  else B.command("mob","list",raw) end
+end)
 B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
   if name=="ArkadiaBot" then B.uninstall() end
 end)
-say("Arkadia Bot v"..B.version..". /bot config status")
+say("Arkadia Bot v"..B.version..". /bot help")

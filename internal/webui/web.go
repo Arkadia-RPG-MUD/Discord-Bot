@@ -69,6 +69,21 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Actor = "api/" + u.Name
 	}
+	if req.Module == "info" && req.Command == "help" {
+		u, _ := accounts.Principal(r)
+		help, ok := mudletHelp(req.Params["module"], func(module string) bool {
+			if h.Accounts != nil {
+				return h.Accounts.Can(u, module)
+			}
+			return module == "timer" || (module == "map" && h.RadarEnabled)
+		})
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(help)
+		return
+	}
 	v, e := h.Router.Execute(r.Context(), req)
 	if e != nil {
 		w.WriteHeader(400)

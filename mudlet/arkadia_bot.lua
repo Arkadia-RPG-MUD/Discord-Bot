@@ -12,12 +12,14 @@ if ArkadiaBot then
       ArkadiaBot[field] = nil
     end
     ArkadiaBot.configAlias = nil
+    for _,id in pairs(ArkadiaBot.shortAliases or {}) do pcall(killAlias,id) end
+    ArkadiaBot.shortAliases = {}
   end
 end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.8.3"
+ArkadiaBot.version = "0.8.4"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -145,22 +147,19 @@ local function showItem(item)
   resetFormat()
 end
 local function showList(items)
-  local width,sharedWidth,locWidth=38,7,13
+  local width,sharedWidth=#"PRZEDMIOT",#"WSPOLNY"
   for _,item in ipairs(items) do
-    width=math.max(width,utf8len(clean(item.name)))
-    sharedWidth=math.max(sharedWidth,utf8len(clean(table.concat(item.allies or {}, ", "))))
-    locWidth=math.max(locWidth,utf8len(clean(item.location)))
+    width=math.max(width,#clean(item.name))
+    sharedWidth=math.max(sharedWidth,#clean(table.concat(item.allies or {}, ", ")))
   end
-  local header="M/K | "..pad("PRZEDMIOT",width).." |  POZOST. h | WYGASA           | "..pad("WSPOLNY",sharedWidth).." | "..pad("LOK. WYJECIA",locWidth).." | ID"
-  out("\n"..header.."\n"..string.rep("-",utf8len(header)+14).."\n")
+  local header=pad("PRZEDMIOT",width).." | POZOST. h | WYGASA           | "..pad("WSPOLNY",sharedWidth)
+  out("\n"..header.."\n"..string.rep("-",#header).."\n")
   for _,item in ipairs(items) do
     local name=clean(item.name)
     local shared=clean(table.concat(item.allies or {}, ", "));if shared=="" then shared="-" end
-    local loc=clean(item.location);if loc=="" then loc="-" end
     itemColor(item.kind)
-    out((item.kind=="magic" and "M" or "K").."   | ")
     linkedName(name,item.use_location_id,item.description or item.use_description or "")
-    out(string.rep(" ",math.max(0,width-utf8len(name)))..string.format(" | %10.1f | %-16s | %s | %s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth),pad(loc,locWidth),item.id))
+    out(string.rep(" ",math.max(0,width-#name))..string.format(" | %9.1f | %-16s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth)))
     if item.status~="active" then out(" | "..item.status) end
     out("\n")
     resetFormat()

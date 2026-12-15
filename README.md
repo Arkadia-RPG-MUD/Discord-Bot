@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.8.3
+# Arkadia Bot — framework gildii v0.8.4
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.8.4 — pomoc, skroty Mudleta i zwarta lista timerow
+
+Ta sekcja ma pierwszenstwo przed historycznymi instrukcjami v0.8.3 i starszymi.
+
+- `/bot help` pobiera pomoc dla aktualnie dostepnych modulow konta; `/bot timer help`, `/bot map help`, `/bot mob help`, `/bot info help` wyswietlaja pomoc wybranego modulu. `/bot config help` dziala rowniez bez tokenu. Pomoc modulow wymaga serwera v0.8.4, nie ujawnia modulow bez uprawnien. Bez skonfigurowanego konta pomoc ogolna wyswietla tylko instrukcje konfiguracji.
+- `/mob` = `/bot mob list`, `/mob wiwerna` = `/bot mob list wiwerna`, `/mob on|off|sync|reset|import|help`, `/mob map on|off`. `/radar` = `/bot map status`; `/radar on|off|status|help`. Trzy rozlaczne aliasy z jednego pakietu, jeden dispatcher. Starsze reczne aliasy/skrypty musza pozostac wylaczone.
+- `/bot timer list` i `archive` wyswietlaja tylko PRZEDMIOT, POZOST. h, WYGASA, WSPOLNY (w archiwum rowniez status). Klucze zlote, magia niebieska; klikalne nazwy kluczy pozostaja. ID egzemplarzy pozostaja w szczegolach, WWW i Discordzie. Dane na serwerze bez zmian.
+- Wdroz patch v0.8.3 -> v0.8.4, `go test -race ./...`, `go vet ./...`, `make build OUTPUT=arkadiabot.new`, podmien binarke przy zatrzymanej usludze. Odinstaluj poprzedni pakiet Mudleta i zainstaluj nowy z `/account`. Nie zmieniaj tokenu, .env ani komend Discorda.
 
 ## v0.8.3 — jeden alias i usunięcie podwójnej obsługi w Mudlecie
 

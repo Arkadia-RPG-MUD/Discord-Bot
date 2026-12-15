@@ -16,7 +16,7 @@ function updateMap() end
 function table.load() end
 function table.save() end
 local posts={}
-function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers};return true end
+function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,data=data};return true end
 function getHTTP() return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d) if d.server~=nil then return string.format('{"server":"%s","token":"%s"}',d.server,d.token) end;return d end,to_value=function(s) if type(s)=="table" then return s end;return {server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')} end}
@@ -40,22 +40,46 @@ loadPackage()
 assert(mob_tracker==nil and not old.config.auto_add_enabled and old.cleared)
 assert(not aliases[legacyAlias] and not events[legacyEvent] and not timers[legacyTimer])
 local function checkAliases()
- assert(count(aliases)==2 and aliases[unrelatedAlias])
- local a=assert(aliases[ArkadiaBot.configAlias]);assert(a.regex=="^/bot\\s+(\\w+)\\s+(\\w+)(?:\\s+(.*))?$")
+ assert(count(aliases)==4 and aliases[unrelatedAlias])
+ local a=assert(aliases[ArkadiaBot.configAlias]);assert(a.regex=="^/bot(?:\\s+(.*))?\\s*$")
+ assert(aliases[ArkadiaBot.shortAliases.mob].regex=="^/mob(?:\\s+(.*))?$")
+ assert(aliases[ArkadiaBot.shortAliases.radar].regex=="^/radar(?:\\s+(.*))?$")
+end
+local function runAlias(id,raw)
+ matches={raw,raw:match("^%S+%s+(.*)$") or ""}; aliases[id].fn()
 end
 checkAliases();local eventCount=count(events)
 local B=ArkadiaBot;local token=string.rep('a',64)
+local n=#posts;runAlias(B.configAlias,'/bot help');assert(#posts==n and output[#output]:find('/bot config server',1,true))
+
 B.command('config','token',token);assert(B.token=='CHANGE_ME')
 B.command('config','server','http://bad.test');assert(B.url=='')
 B.command('config','server','https://server.example.test/');assert(B.url=='https://server.example.test/api/v1/command')
 B.command('config','token',token);assert(B.token==token and ArkadiaMob.token==token and ArkadiaRadar.token==token)
 assert(ArkadiaMob.url=='https://server.example.test/api/v1/mob' and ArkadiaRadar.url=='https://server.example.test/api/v1/map/position')
-matches={'/bot timer list','timer','list',''};aliases[B.configAlias].fn();assert(#posts==1 and posts[1].headers.Authorization=='Bearer '..token)
+runAlias(B.configAlias,'/bot timer list');assert(#posts==1 and posts[1].headers.Authorization=='Bearer '..token)
+local function checkHelp(id,raw,target)
+ local n=#posts;runAlias(id,raw);assert(#posts==n+1)
+ local d=posts[#posts].data;assert(d.module=="info" and d.command=="help" and d.params.module==target)
+end
+checkHelp(B.configAlias,"/bot help","")
+checkHelp(B.configAlias,"/bot timer help","timer")
+checkHelp(B.shortAliases.mob,"/mob help","mob")
+checkHelp(B.shortAliases.radar,"/radar help","map")
+local function checkShortcuts()
+ local old=ArkadiaMob.command;local calls={}
+ ArkadiaMob.command=function(cmd,raw) calls[#calls+1]={cmd,raw} end
+ runAlias(B.shortAliases.mob,"/mob");runAlias(B.shortAliases.mob,"/mob wiwerna");runAlias(B.shortAliases.mob,"/mob map on")
+ assert(#calls==3 and calls[1][1]=="list" and calls[1][2]=="" and calls[2][1]=="list" and calls[2][2]=="wiwerna" and calls[3][1]=="map" and calls[3][2]=="on")
+ ArkadiaMob.command=old
+ local n=#output;runAlias(B.shortAliases.radar,"/radar");assert(#output==n+1 and output[#output]:find("Radar wylaczony",1,true))
+end
+checkShortcuts()
 for i=1,3 do
- loadPackage();checkAliases();assert(count(events)==eventCount)
+ loadPackage();checkAliases();assert(count(events)==eventCount);checkShortcuts()
  assert(B.token==token and ArkadiaRadar.token==token and ArkadiaMob.token==token)
- local start=#output;matches={"/bot config status","config","status",""};aliases[B.configAlias].fn();assert(#output==start+1)
- local n=#posts;matches={"/bot timer list","timer","list",""};aliases[B.configAlias].fn();assert(#posts==n+1)
+ local start=#output;runAlias(B.configAlias,"/bot config status");assert(#output==start+1)
+ local n=#posts;runAlias(B.configAlias,"/bot timer list");assert(#posts==n+1)
 end
 assert(not table.concat(output):find(token,1,true))
 B.command('config','server','https://new.example.test');assert(B.token=='CHANGE_ME' and ArkadiaRadar.token=='CHANGE_ME' and ArkadiaMob.token=='CHANGE_ME')
@@ -66,4 +90,4 @@ local uninstall=events[B.packageHandler][2]
 uninstall(nil,"OtherPackage");checkAliases()
 uninstall(nil,"ArkadiaBot");assert(count(aliases)==1 and aliases[unrelatedAlias]);assert(count(events)==1 and events[unrelatedEvent]);assert(count(timers)==0)
 loadPackage();checkAliases();assert(count(events)==eventCount)
-print('Shared Mudlet config: persistence, legacy cleanup, single alias, reload/uninstall, all modules, origin changes and no token output PASS')
+print('Shared Mudlet config: persistence, legacy cleanup, shared aliases, scoped help, reload/uninstall, all modules, origin changes and no token output PASS')

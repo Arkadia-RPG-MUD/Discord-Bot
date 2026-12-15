@@ -1,11 +1,14 @@
 package webui
 
 import (
+	"arkadia-bot/internal/accounts"
 	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,5 +177,70 @@ func TestRunningVersion(t *testing.T) {
 	m.ServeHTTP(w, req)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), buildinfo.Version()) {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestMudletHelpScopes(t *testing.T) {
+	help, ok := mudletHelp("", func(m string) bool { return m == "mob" })
+	if !ok || !strings.Contains(help, "/mob [RODZAJ]") || strings.Contains(help, "Timer") || strings.Contains(help, "Radar") {
+		t.Fatal(help)
+	}
+	if _, ok := mudletHelp("timer", func(string) bool { return false }); ok {
+		t.Fatal("hidden module exposed")
+	}
+	help, ok = mudletHelp("timer", func(m string) bool { return m == "timer" })
+	if !ok || !strings.Contains(help, "/bot timer list") || strings.Contains(help, "/bot config") || strings.Contains(help, "/mob") {
+		t.Fatal(help)
+	}
+	m := http.NewServeMux()
+	Handler{Token: "secret", RadarEnabled: true}.Register(m)
+	for _, tc := range []struct {
+		token string
+		code  int
+	}{{"", 401}, {"secret", 200}} {
+		req := httptest.NewRequest("POST", "/api/v1/command", strings.NewReader(`{"module":"info","command":"help","params":{"module":"map"}}`))
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, req)
+		if w.Code != tc.code || (tc.code == 200 && !strings.Contains(w.Body.String(), "/radar [on|off|status|help]")) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestMudletHelpAccountMiddleware(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.json")
+	token := strings.Repeat("a", 64)
+	u := accounts.User{Name: "player", Salt: strings.Repeat("0", 32), PasswordHash: strings.Repeat("0", 64), Modules: []string{"mob", "map"}, Tokens: []accounts.Token{{Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(token)))}}}
+	admin := accounts.User{Name: "admin", Admin: true, Salt: u.Salt, PasswordHash: u.PasswordHash}
+	if err := accounts.AtomicJSON(path, map[string]accounts.User{"admin": admin, "player": u}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := accounts.Open(path, "", "", map[string]bool{"timer": true, "map": false, "mob": true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	Handler{Accounts: store}.Register(mux)
+	h := store.Wrap(mux)
+	for _, tc := range []struct {
+		target string
+		token  string
+		code   int
+	}{{"", token, 200}, {"mob", token, 200}, {"map", token, 404}, {"timer", token, 404}, {"", "", 401}} {
+		r := httptest.NewRequest("POST", "/api/v1/command", strings.NewReader(fmt.Sprintf(`{"module":"info","command":"help","params":{"module":%q}}`, tc.target)))
+		if tc.token != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Fatal(tc, w.Code, w.Body.String())
+		}
+		if w.Code == 200 && (!strings.Contains(w.Body.String(), "Mob Tracker") || strings.Contains(w.Body.String(), "/bot timer") || strings.Contains(w.Body.String(), "/bot map")) {
+			t.Fatal(w.Body.String())
+		}
 	}
 }

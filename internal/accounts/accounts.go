@@ -2,6 +2,7 @@
 package accounts
 
 import (
+	"arkadia-bot/internal/ui"
 	"arkadia-bot/mudlet"
 	"context"
 	"crypto/hmac"
@@ -382,6 +383,9 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		p := r.URL.Path
 		w.Header().Set("Cache-Control", "no-store")
 		switch p {
+		case "/ui/ui.css", "/ui/ui.js":
+			ui.Asset(w, r)
+			return
 		case "/healthz", "/version", "/discord/interactions":
 			next.ServeHTTP(w, r)
 			return

@@ -108,3 +108,50 @@ func TestSharedMobs(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestInlineRuleAndLocationEdit(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "mobs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(params url.Values) error {
+		r := httptest.NewRequest("POST", "/admin/mobs", strings.NewReader(params.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if err := r.ParseForm(); err != nil {
+			return err
+		}
+		return s.change(r)
+	}
+	initial := s.snapshot()
+	old := initial.Rules[0]
+	p := url.Values{"action": {"rule"}, "index": {"0"}, "revision": {"1"}, "mode": {"exact"}, "pattern": {"testowy opis moba"}, "kind": {"testowy"}}
+	if err = change(p); err != nil {
+		t.Fatal(err)
+	}
+	state := s.snapshot()
+	if len(state.Rules) != len(initial.Rules) || state.Rules[0].Pattern != "testowy opis moba" || state.Rules[0].Pattern == old.Pattern {
+		t.Fatal(state)
+	}
+	if err = change(p); err == nil {
+		t.Fatal("accepted stale rule revision")
+	}
+	p = url.Values{"action": {"add"}, "revision": {"2"}, "kind": {"testowy"}, "room": {"42"}, "desc": {"oryginal"}, "region": {"Brokilon"}}
+	if err = change(p); err != nil {
+		t.Fatal(err)
+	}
+	p.Set("action", "edit")
+	p.Set("revision", "3")
+	p.Set("desc", "poprawiony")
+	if err = change(p); err != nil {
+		t.Fatal(err)
+	}
+	state = s.snapshot()
+	if len(state.Locations) != 1 || state.Locations[0].Description != "poprawiony" {
+		t.Fatal(state)
+	}
+	p.Set("revision", "4")
+	p.Set("room", "43")
+	if err = change(p); err == nil {
+		t.Fatal("edit created non-existing location")
+	}
+}

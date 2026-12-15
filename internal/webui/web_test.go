@@ -259,3 +259,62 @@ func TestMudletHelpAccountMiddleware(t *testing.T) {
 	}
 
 }
+
+func TestActiveCatalogInlineEditor(t *testing.T) {
+	dir := t.TempDir()
+	c, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.OpenKeys(filepath.Join(dir, "keys.json")); err != nil {
+		t.Fatal(err)
+	}
+	store, err := timer.Open(filepath.Join(dir, "timers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := core.New()
+	r.Register(&timer.Service{Store: store, Catalog: c, Config: timer.Config{Guild: "WKS", Zone: time.UTC, KeyHours: 120}, Now: time.Now})
+	v, err := r.Execute(context.Background(), core.Request{Module: "timer", Command: "add", Params: map[string]string{"name": "zloty klucz"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := v.(timer.View).ID
+	mux := http.NewServeMux()
+	Handler{Router: r, Catalog: c, User: "a", Password: "p", Zone: time.UTC}.Register(mux)
+	call := func(method, path string, params url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(params.Encode()))
+		req.SetBasicAuth("a", "p")
+		req.Header.Set("Origin", "http://example.com")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	w := call("GET", "/?edit="+id, nil)
+	for _, want := range []string{`data-open="item-` + id + `"`, `name="return_view" value="active"`, `Opis i miejsce użycia klucza`, `</html>`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	e, _ := c.Resolve("zloty klucz", "key")
+	params := url.Values{"command": {"key_update"}, "name": {"zloty klucz"}, "revision": {e.Revision()}, "description": {"Nowy opis testowy"}, "location_id": {"42"}, "region": {"Ishtar"}, "return_view": {"active"}}
+	w = call("POST", "/", params)
+	if w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+	w = call("GET", "/", nil)
+	if !strings.Contains(w.Body.String(), "Nowy opis testowy") || !strings.Contains(w.Body.String(), "loc=42") || !strings.Contains(w.Body.String(), "</html>") {
+		t.Fatal(w.Body.String())
+	}
+	// stale catalog revision cannot overwrite the saved change.
+	params.Set("description", "stale")
+	w = call("POST", "/", params)
+	if !strings.Contains(w.Body.String(), "katalog zmienił się") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	e, _ = c.Resolve("zloty klucz", "key")
+	if e.Description != "Nowy opis testowy" {
+		t.Fatal(e)
+	}
+}

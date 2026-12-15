@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.9.0
+# Arkadia Bot — framework gildii v0.9.1
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.1 — ergonomiczny, responsywny panel WWW
+
+- Wspólny lokalny CSS/JS: karty na małych ekranach, czytelne akcje, spójne formularze, komunikaty zapisu i błędów. Bez bibliotek CDN. Radar zachowuje dotychczasowy renderer i mechanizm aktualizacji mapy.
+- Timer: edycja pod wybranym wierszem, wyszukiwanie i filtr klucze/magia, opisy katalogowe widoczne na liście; ID egzemplarza pozostaje w edytorze. Opis klucza można poprawić również z aktywnego rejestru (zmiana wspólna dla katalogu).
+- Konta: zwijane sekcje profilu, uprawnień, resetu hasła i tokenu; wyszukiwarka użytkowników. Generowany token nadal pokazywany tylko raz. Zmiana hasła wylogowuje.
+- Mob Tracker: edycja istniejącej reguły i opisu/regionu lokacji bez usuwania rekordu; identyfikacja lokacji (rodzaj + ID) pozostaje stała. Operacje destrukcyjne wymagają potwierdzenia. Wersje rekordów/CSRF zachowane.
+- Zapis formularzy przez fetch i podmianę aktualnej treści z serwera, bez nawigacji na początek strony. Błędy pozostawiają formularz i wpisane dane; przy konflikcie wersji odśwież dane przed ponowieniem. JavaScript nie jest konieczny do podstawowego zapisu formularzy.
+- Backend i Mudlet mają wersję 0.9.1; nie zmieniono protokołu API ani logiki updatera. Workflow `.github/workflows/publish-mudlet.yml` jest dołączony. Po wdrożeniu backendu opublikuj tag `v0.9.1` w głównym repozytorium i sprawdź oba workflow. Klient v0.9.0: `/bot update check`, `/bot update now` lub ponowne otwarcie profilu.
 
 ## v0.9.0 — automatyczne aktualizacje Mudleta (GitHub Releases, wariant B)
 

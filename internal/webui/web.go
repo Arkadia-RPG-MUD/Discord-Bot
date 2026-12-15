@@ -6,6 +6,7 @@ import (
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
+	"arkadia-bot/internal/ui"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
@@ -30,6 +31,8 @@ type Handler struct {
 
 func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h Handler) Register(m *http.ServeMux) {
+	m.HandleFunc("/ui/ui.css", ui.Asset)
+	m.HandleFunc("/ui/ui.js", ui.Asset)
 	m.HandleFunc("/api/v1/command", h.api)
 	if h.Accounts != nil {
 		m.HandleFunc("/timer", h.web)
@@ -110,7 +113,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", ui.Policy)
 	u, p, ok := r.BasicAuth()
 	principal, accountOK := accounts.Principal(r)
 	if h.Accounts != nil {
@@ -154,6 +157,9 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.PostForm.Get("command") == "key_update" {
 			view = "keys"
+			if params["return_view"] == "active" {
+				view = ""
+			}
 			if h.Catalog == nil {
 				http.Error(w, "katalog niedostępny", 503)
 				return
@@ -161,7 +167,11 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 			fields := catalog.Entry{Name: params["name"], Kind: "key", LocationID: params["location_id"], Region: params["region"], Description: params["description"]}
 			e := h.Catalog.UpdateKey(params["name"], params["revision"], fields)
 			if e == nil {
-				http.Redirect(w, r, base+"?view=keys", 303)
+				destination := base
+				if view == "keys" {
+					destination += "?view=keys"
+				}
+				http.Redirect(w, r, destination, 303)
 				return
 			}
 			errText = e.Error()
@@ -217,6 +227,16 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 			errText = e.Error()
 		}
 	}
+	keyByName := map[string]catalog.Entry{}
+	if h.Catalog != nil && view != "keys" {
+		for _, item := range v.([]timer.View) {
+			if item.Kind == "key" && item.Status == "active" {
+				if entry, err := h.Catalog.Resolve(item.Name, "key"); err == nil {
+					keyByName[item.Name] = entry
+				}
+			}
+		}
+	}
 	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }}).Parse(page))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = t.Execute(w, struct {
@@ -226,8 +246,9 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		View                  string
 		Keys                  []catalog.Entry
 		KeyEdit               *catalog.Entry
+		KeyByName             map[string]catalog.Entry
 		RadarEnabled          bool
 		Base, CSRF            string
 		AccountMode           bool
-	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, h.RadarEnabled && (h.Accounts == nil || h.Accounts.Can(principal, "map")), base, accounts.CSRF(r), h.Accounts != nil})
+	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, keyByName, h.RadarEnabled && (h.Accounts == nil || h.Accounts.Can(principal, "map")), base, accounts.CSRF(r), h.Accounts != nil})
 }

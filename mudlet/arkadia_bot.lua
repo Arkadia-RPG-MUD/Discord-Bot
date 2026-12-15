@@ -19,7 +19,7 @@ end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.9.2"
+ArkadiaBot.version = "0.9.3"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {

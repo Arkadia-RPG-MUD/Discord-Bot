@@ -1,6 +1,12 @@
-# Arkadia Bot — framework gildii v0.9.2
+# Arkadia Bot — framework gildii v0.9.3
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.3 — zapis formularzy WWW (404)
+
+- Naprawiono wspolny `internal/ui/ui.js`: kontrolka formularza `name="action"` przeslaniala wlasciwosc DOM `form.action`, przez co przegladarka wysylala POST do `/[object%20HTMLInputElement]`. Adres i metode pobiera sie z rzeczywistych atrybutow HTML, z obsluga biezacego adresu oraz `formaction`/`formmethod` przycisku. Dotyczy dodawania kont, edycji uprawnien, hasel, tokenow, konfiguracji Discord, timerow, kluczy i mobow.
+- Zachowano oryginalna nazwe pola `action`, CSRF, kontrole same-origin i wysylanie formularzy bez JS. Dodano test regresji `node internal/ui/ui_test.cjs` (bez zaleznosci).
+- Backend i Mudlet maja wersje 0.9.3; nie zmieniono logiki Mudlet ani API. Po zbudowaniu backendu i restarcie odswiez panel WWW. Wydanie v0.9.3 pozwala sprawdzic automatyczny updater z v0.9.2. Główna galaz zrodlowa w aktualnej konfiguracji to `main`.
 
 ## v0.9.2 — niezalezny SHA-256 w aktualizatorze Mudleta
 

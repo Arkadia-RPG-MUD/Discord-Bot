@@ -190,7 +190,7 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 	}
 	n := s.state
 	n.Locations = append([]Location{}, n.Locations...)
-	added := 0
+	added := []Location{}
 	for _, desc := range q.Descriptions {
 		if !validText(desc, 300) {
 			http.Error(w, "invalid description", 400)
@@ -212,17 +212,18 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "location limit", 400)
 				return
 			}
-			n.Locations = append(n.Locations, Location{kind, q.RoomID, strings.TrimSpace(desc), strings.TrimSpace(q.Region)})
-			added++
+			l := Location{kind, q.RoomID, strings.TrimSpace(desc), strings.TrimSpace(q.Region)}
+			n.Locations = append(n.Locations, l)
+			added = append(added, l)
 		}
 	}
-	if added > 0 {
+	if len(added) > 0 {
 		if s.save(n) != nil {
 			http.Error(w, "save failed", 500)
 			return
 		}
 	}
-	out(w, map[string]int{"added": added})
+	out(w, map[string]any{"added": len(added), "added_locations": added})
 }
 func (s *Service) change(r *http.Request) error {
 	s.mu.Lock()

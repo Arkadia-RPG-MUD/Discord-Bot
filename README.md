@@ -1,6 +1,17 @@
-# Arkadia Bot — framework gildii v0.8.4
+# Arkadia Bot — framework gildii v0.8.6
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.8.6 — domyslne podswietlanie mobow
+
+- Mob Tracker i podswietlanie lokacji sa domyslnie wlaczone; Radar pozostaje domyslnie wylaczony. Nowe profile i konfiguracje bez pola `mob_map` otrzymuja `true`. Wczesniej zapisane `false` jest zachowane (wlacz przez `/mob map on`, jesli chcesz zmienic preferencje). Podswietlenia pojawiaja sie po synchronizacji katalogu, przy aktywnym i dozwolonym module. Pakiet klienta jest zgodny z serwerem v0.8.5.
+
+## v0.8.5 — zapamietane stany modulow i automatyczna synchronizacja
+
+- Domyslnie Mob Tracker jest wlaczony, podswietlanie mobow i Radar sa wylaczone. `/mob on|off`, `/mob map on|off`, `/radar on|off` (takze pelne komendy `/bot`) zapisuja preferencje w `arkadia_bot_config.json`. `/mob status`, `/radar status`, `/mob map status` wyswietlaja stan. Wylaczenie przy rozlaczeniu lub odinstalowaniu nie zmienia preferencji. Stare konfiguracje bez tych pol otrzymuja wartosci domyslne.
+- Przy pierwszym GMCP `gmcp.objects.nums` z rozpoznana lokacja w nowej sesji pakiet sprawdza uprawnienia konta (`info modules`), po czym uruchamia tylko dozwolone i wlaczone moduly. Przy instalacji w trakcie gry korzysta z aktualnego snapshotu mappera, jesli jest dostepny. Przy braku tokenu lub dostepu nie uruchamia modulow. Radar pozostaje opt-in; zapisane ON oznacza automatyczne udostepnianie pozycji przy nastepnym logowaniu.
+- Mob Tracker od razu pobiera katalog i reguly, ponawia synchronizacje co 60 s podczas dzialania i pozwala na reczne `/mob sync`. Start i reczna synchronizacja pokazuja poczatek i wynik (liczbe lokacji i regul), okresowa jest cicha przy sukcesie. Zgloszenie nowej lokacji wyswietla nazwe, ID i region dopiero po potwierdzeniu przez serwer; duplikat nie wyswietla komunikatu. Dane wizyt pozostaja wylacznie lokalne.
+- Wymagany serwer v0.8.5 (nowe API listy uprawnien i szczegoly potwierdzonych obserwacji) oraz pakiet Mudleta v0.8.5. Bez zmian .env, tokenu, formatu bazy mobow lub komend Discorda. Przed instalacja odinstaluj stary pakiet; dotychczasowe reczne skrypty i aliasy nadal musza byc wylaczone.
 
 ## v0.8.4 — pomoc, skroty Mudleta i zwarta lista timerow
 

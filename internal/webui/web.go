@@ -69,6 +69,17 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Actor = "api/" + u.Name
 	}
+	if req.Module == "info" && req.Command == "modules" {
+		u, _ := accounts.Principal(r)
+		modules := []string{}
+		for _, module := range []string{"timer", "map", "mob"} {
+			if (h.Accounts != nil && h.Accounts.Can(u, module)) || (h.Accounts == nil && (module == "timer" || (module == "map" && h.RadarEnabled))) {
+				modules = append(modules, module)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"modules": modules})
+		return
+	}
 	if req.Module == "info" && req.Command == "help" {
 		u, _ := accounts.Principal(r)
 		help, ok := mudletHelp(req.Params["module"], func(module string) bool {

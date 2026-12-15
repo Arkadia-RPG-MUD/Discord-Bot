@@ -1,6 +1,7 @@
 -- Mocked Mudlet/GMCP integration test. Run from repository root with Lua 5.4.
 local handlers, timers, posts, gets, saved = {},{}, {},{},nil
 local nextid=0
+local messages={}
 function registerAnonymousEventHandler(n,f) handlers[n]=f;return n end
 function killAnonymousEventHandler() end
 function tempAlias() return 1 end
@@ -16,7 +17,7 @@ function getRoomArea() return 1 end
 function getRoomAreaName() return "Brokilon" end
 function getHTTP(url,headers) gets[#gets+1]=url;assert(#headers.Authorization>64);return true end
 function postHTTP(data,url,headers) posts[#posts+1]={data=data,url=url};return true end
-function echo(s) assert(not s:find("[\128-\255]"),"non ASCII output") end
+function echo(s) assert(not s:find("[\128-\255]"),"non ASCII output");messages[#messages+1]=s end
 function setFgColor() end
 function resetFormat() end
 function echoLink() end
@@ -34,7 +35,20 @@ local function runScan() local t=M.scanTimer;assert(t and timers[t]);local f=tim
 runScan();assert(#posts==0,"should await fresh GMCP")
 handlers["gmcp.objects.nums"]();runScan();assert(#posts==1 and posts[1].data.room_id==10 and posts[1].data.descriptions[1]=="wielka wiwerna")
 assert(posts[1].data.last_visit==nil and saved["wiwerna:10"]>0)
-handlers.sysPostHttpDone(nil,posts[1].url,{added=0});runScan();assert(#posts==1,"repeat GMCP duplicated observation")
+handlers.sysPostHttpDone(nil,posts[1].url,{added=1,added_locations={{kind="wiwerna",room_id=10,region="Brokilon"}}});runScan();assert(#posts==1,"repeat GMCP duplicated observation")
+assert(table.concat(messages):find("Dodano moba: wiwerna | ID: 10 | Brokilon",1,true))
+assert(table.concat(messages):find("Synchronizacja zakonczona",1,true))
+handlers.sysGetHttpDone(nil,gets[#gets],{revision=1,items={{mode="word",pattern="wiwerna",kind="wiwerna"}},next=-1})
+handlers.sysGetHttpDone(nil,gets[#gets],{revision=1,items={{kind="wiwerna",room_id=10,region="Brokilon"}},next=-1})
+runScan()
+-- Manual sync is visible; the regular 60-second sync is silent on success.
+local function finishEmptySync()
+ handlers.sysGetHttpDone(nil,gets[#gets],{revision=1,items={{mode="word",pattern="wiwerna",kind="wiwerna"}},next=-1})
+ handlers.sysGetHttpDone(nil,gets[#gets],{revision=1,items={{kind="wiwerna",room_id=10,region="Brokilon"}},next=-1})
+ runScan()
+end
+local logCount=#messages;M.command("sync","");assert(#messages==logCount+1 and messages[#messages]:find("Synchronizacja katalogu",1,true));finishEmptySync();assert(#messages==logCount+2)
+logCount=#messages;local timer=M.refreshTimer;local callback=timers[timer];timers[timer]=nil;callback();finishEmptySync();assert(#messages==logCount)
 amap.curr.id=11;handlers.amapNewLocation(nil,11);handlers.gmcp_parsing_finished();assert(not M.scanTimer,"stale objects after movement")
 handlers["gmcp.objects.nums"]();runScan();assert(#posts==2 and posts[2].data.room_id==11)
 amap.curr.id=12;handlers.amapNewLocation(nil,12);handlers["gmcp.objects.nums"]();runScan();assert(#posts==2 and #M.queue==1)

@@ -19,12 +19,18 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={server="",token=""}
+local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false}
+local function copyConfig()
+  local n={};for k,v in pairs(C) do n[k]=v end;return n
+end
 local f=io.open(file,"rb")
 if f then
   local raw=f:read("*a");f:close()
   local ok,d=pcall(yajl.to_value,raw)
-  if ok and type(d)=="table" then C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or "" end
+  if ok and type(d)=="table" then
+    C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
+    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+  end
 end
 local function apply()
   B.url=C.server~="" and C.server.."/api/v1/command" or ""
@@ -33,6 +39,7 @@ local function apply()
   ArkadiaRadar.token=B.token
   ArkadiaMob.url=C.server~="" and C.server.."/api/v1/mob" or ""
   ArkadiaMob.token=B.token
+  ArkadiaMob.mapOn=C.mob_map
 end
 local function save(nextConfig)
   local tmp=file..".tmp"
@@ -49,12 +56,41 @@ local function save(nextConfig)
   end
   return true
 end
+-- Desired settings are separate from live state: disconnect/uninstall never changes them.
+local allowed, pending, timeout, readyRoom
+local retryAt=0
+local function cancelCheck()
+  pending=nil;allowed=nil
+  if timeout then killTimer(timeout);timeout=nil end
+end
+local function connected() local _,_,ok=getConnectionInfo();return ok==true end
+local function currentRoom() return amap and amap.curr and tonumber(amap.curr.id) end
+local function applyPreferences()
+  if not allowed or not readyRoom or readyRoom~=currentRoom() or not connected() then return end
+  ArkadiaMob.mapOn=C.mob_map
+  if allowed.mob and C.mob_enabled and not ArkadiaMob.enabled then ArkadiaMob.start(true) end
+  if allowed.map and C.radar_enabled and not ArkadiaRadar.enabled then ArkadiaRadar.start() end
+end
+local function ensure()
+  if not connected() or not readyRoom or C.server=="" or C.token=="" then return end
+  if allowed then applyPreferences();return end
+  if pending or getEpoch()<retryAt then return end
+  B.startupSerial=(B.startupSerial or 0)+1
+  pending=B.url.."?startup="..tostring(getEpoch()).."-"..B.startupSerial
+  local ok,ret=pcall(postHTTP,yajl.to_string({module="info",command="modules",params={status="active"}}),pending,{Authorization="Bearer "..C.token,["Content-Type"]="application/json"})
+  if not ok or ret==false then pending=nil;retryAt=getEpoch()+30;say("Nie udalo sie sprawdzic dostepu do konta.");return end
+  timeout=tempTimer(20,function() timeout=nil;pending=nil;retryAt=getEpoch()+30;say("Limit czasu sprawdzania dostepu do konta.") end)
+end
 local function set(nextConfig)
   if not save(nextConfig) then say("Blad zapisu konfiguracji.");return false end
   -- Stop reporting to the old origin before switching credentials.
-  if ArkadiaRadar.enabled then ArkadiaRadar.stop(true) end
-  if ArkadiaMob.enabled then ArkadiaMob.command("off","") end
-  C=nextConfig;apply();return true
+  ArkadiaRadar.stop(true);ArkadiaMob.stop(true);cancelCheck();retryAt=0
+  C=nextConfig;apply();ensure();return true
+end
+local function preference(key,value)
+  local n=copyConfig();n[key]=value
+  if not save(n) then say("Blad zapisu konfiguracji.");return false end
+  C=n;return true
 end
 local oldCommand=B.command
 -- Re-loading the package recreates B.command in arkadia_bot.lua, so this is not nested.
@@ -73,6 +109,26 @@ function B.command(module,command,raw)
     return B.request("info","help",{module=target})
   end
   if module~="config" then
+    if (module=="map" or module=="mob") and (command=="on" or command=="off" or command=="status" or (module=="mob" and command=="map")) then
+      if allowed and not allowed[module] then say("Nieznana komenda.");return end
+      local field=module=="map" and "radar_enabled" or "mob_enabled"
+      local obj=module=="map" and ArkadiaRadar or ArkadiaMob
+      if command=="status" then
+        say((module=="map" and "Radar" or "Tracker")..(obj.enabled and " wlaczony" or " wylaczony").." | Auto-start: "..(C[field] and "ON" or "OFF"))
+        if module=="mob" then say("Podswietlanie mapy: "..(C.mob_map and "ON" or "OFF")) elseif obj.enabled then say("Lokacja: "..tostring(obj.lastRoom or "nieznana")) end
+        return
+      end
+      if command=="map" then
+        raw=(raw or ""):match("^%s*(.-)%s*$"):lower()
+        if raw~="on" and raw~="off" then say("Podswietlanie mapy: "..(C.mob_map and "ON" or "OFF"));return end
+        if preference("mob_map",raw=="on") then ArkadiaMob.command("map",raw) end
+        return
+      end
+      if not preference(field,command=="on") then return end
+      if command=="off" then obj.stop(true);say("Wylaczono; auto-start OFF.")
+      else say("Zapisano auto-start ON.");ensure() end
+      return
+    end
     if C.server=="" or C.token=="" then
       if module=="info" and command=="version" then say("Mudlet script v"..B.version) else say("Najpierw ustaw /bot config server oraz /bot config token.") end
       return
@@ -84,13 +140,16 @@ function B.command(module,command,raw)
     local server=validServer(raw)
     if not server then say("Podaj adres HTTPS, np. https://bot.example.org");return end
     if server==C.server then say("Adres serwera bez zmian.");return end
-    if set({server=server,token=""}) then say("Zapisano serwer. Ustaw token poleceniem /bot config token TOKEN.") end
+    local n=copyConfig();n.server=server;n.token=""
+    if set(n) then say("Zapisano serwer. Ustaw token poleceniem /bot config token TOKEN.") end
   elseif command=="token" then
     if C.server=="" then say("Najpierw ustaw adres serwera.");return end
     if not validToken(raw) then say("Nieprawidlowy token: wymagane 64 male znaki hex.");return end
-    if set({server=C.server,token=raw}) then say("Token zapisany dla wszystkich modulow. Wlacz ponownie udostepnianie, jesli potrzebne.") end
+    local n=copyConfig();n.token=raw
+    if set(n) then say("Token zapisany dla wszystkich modulow.") end
   elseif command=="clear" then
-    if set({server=C.server,token=""}) then say("Usunieto lokalny token.") end
+    local n=copyConfig();n.token=""
+    if set(n) then say("Usunieto lokalny token.") end
   elseif command=="status" then
     say("Serwer: "..(C.server~="" and C.server or "nieustawiony").." | Token: "..(C.token~="" and "ustawiony" or "brak"))
   else say("Komendy: /bot config server URL | token TOKEN | status | clear") end
@@ -118,7 +177,25 @@ if retireLegacyMob() then
   say("Stary Mob Tracker zatrzymany. Wylacz jego skrypt w edytorze Mudleta, aby nie uruchomil sie ponownie.")
 end
 apply()
+B.lifecycleHandlers={}
+local function event(name,fn) B.lifecycleHandlers[#B.lifecycleHandlers+1]=registerAnonymousEventHandler(name,fn) end
+local function resetSession() readyRoom=nil;cancelCheck();retryAt=0 end
+for _,name in ipairs({"sysConnectionEvent","sysDisconnectionEvent","sysExitEvent"}) do event(name,resetSession) end
+event("amapNewLocation",function() readyRoom=nil end)
+event("gmcp.objects.nums",function() readyRoom=currentRoom();ensure() end)
+event("sysPostHttpDone",function(_,url,body)
+  if not pending or url~=pending then return end
+  cancelCheck()
+  local ok,d=pcall(yajl.to_value,body)
+  if not ok or type(d)~="table" or type(d.modules)~="table" then retryAt=getEpoch()+30;say("Nie udalo sie sprawdzic dostepu do konta.");return end
+  allowed={};for _,m in ipairs(d.modules) do allowed[m]=true end
+  applyPreferences()
+end)
+event("sysPostHttpError",function(_,_,url) if pending and url==pending then cancelCheck();retryAt=getEpoch()+30;say("Nie udalo sie sprawdzic dostepu do konta.") end end)
 function B.uninstall()
+  cancelCheck()
+  for _,id in pairs(B.lifecycleHandlers or {}) do pcall(killAnonymousEventHandler,id) end
+  B.lifecycleHandlers={}
   if ArkadiaRadar and ArkadiaRadar.uninstall then ArkadiaRadar.uninstall() end
   if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
   for _,field in ipairs({"doneHandler","errorHandler","packageHandler"}) do
@@ -146,7 +223,7 @@ end)
 B.shortAliases.mob=tempAlias("^/mob(?:\\s+(.*))?$",function()
   local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
   local cmd,args=raw:match("^(%S+)%s*(.*)$")
-  local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true}
+  local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true,status=true}
   if cmd and commands[cmd] then B.command("mob",cmd,args)
   else B.command("mob","list",raw) end
 end)
@@ -154,3 +231,6 @@ B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,
   if name=="ArkadiaBot" then B.uninstall() end
 end)
 say("Arkadia Bot v"..B.version..". /bot help")
+
+-- Installing/reloading while already in the game: reuse the current mapper snapshot.
+if connected() and gmcp and gmcp.objects and type(gmcp.objects.nums)=="table" then readyRoom=currentRoom();ensure() end

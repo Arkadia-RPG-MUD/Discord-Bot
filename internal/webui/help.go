@@ -31,19 +31,20 @@ ID egzemplarza znajdziesz na WWW lub Discordzie. Pola edycji oddzielaj znakiem |
 /bot map help
 /bot map on
 /bot map off
-/bot map status
+/bot map status - stan i zapisany auto-start
 /radar [on|off|status|help]`},
 		{"mob", `Mob Tracker:
 /bot mob help
 /bot mob on
 /bot mob off
+/bot mob status
 /bot mob list [RODZAJ]
 /bot mob sync
-/bot mob map on|off
+/bot mob map on|off|status
 /bot mob reset - tylko lokalne wizyty
 /bot mob import - import lokalnych wizyt
 /mob [RODZAJ]
-/mob on|off|list|sync|map|reset|import|help`},
+/mob on|off|status|list|sync|map|reset|import|help`},
 	}
 	target = strings.ToLower(strings.TrimSpace(target))
 	var out []string

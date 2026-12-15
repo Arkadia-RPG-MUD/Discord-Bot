@@ -1,6 +1,6 @@
 -- Mob Tracker module of the unified ArkadiaBot package. Do not install separately.
 if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
-ArkadiaMob = {url="https://bot.example.org/api/v1/mob", token="CHANGE_ME", enabled=false, handlers={}, aliases={}, visits={}, rules={}, locations={}, present={}, queue={}, revision=nil, serial=0, mapOn=false, highlighted={}}
+ArkadiaMob = {url="https://bot.example.org/api/v1/mob", token="CHANGE_ME", enabled=false, handlers={}, aliases={}, visits={}, rules={}, locations={}, present={}, queue={}, revision=nil, serial=0, mapOn=true, highlighted={}}
 local M=ArkadiaMob
 local pl={ ["ą"]="a",["ć"]="c",["ę"]="e",["ł"]="l",["ń"]="n",["ó"]="o",["ś"]="s",["ź"]="z",["ż"]="z",["Ą"]="A",["Ć"]="C",["Ę"]="E",["Ł"]="L",["Ń"]="N",["Ó"]="O",["Ś"]="S",["Ź"]="Z",["Ż"]="Z" }
 local lowerPL={ ["Ą"]="ą",["Ć"]="ć",["Ę"]="ę",["Ł"]="ł",["Ń"]="ń",["Ó"]="ó",["Ś"]="ś",["Ź"]="ź",["Ż"]="ż" }
@@ -56,6 +56,7 @@ local function schedule() if M.scanTimer then killTimer(M.scanTimer) end;M.scanT
 local function finishSync()
  local s=M.sync;M.sync=nil;if M.revision~=s.revision then M.queue={} end;M.rules=s.rules;M.locations=s.locations;M.revision=s.revision
  if M.current and not M.awaiting then touch(M.current,M.arrived) end
+ if s.verbose then say("Synchronizacja zakonczona: "..#M.locations.." lokacji, "..#M.rules.." regul.") end
  highlight();flush();if M.showAfter then local q=M.showAfter;M.showAfter=nil;M.show(q) end;schedule()
 end
 local function pageRequest(section,offset)
@@ -64,20 +65,25 @@ local function pageRequest(section,offset)
  local ok,ret=pcall(getHTTP,s.url,auth());if not ok or ret==false then M.sync=nil;M.revision=nil;say("Blad pobrania katalogu.");return end
  M.syncTimeout=tempTimer(20,function() M.sync=nil;M.revision=nil;M.syncTimeout=nil;M.rules={};M.locations={};clearHighlights();say("Limit czasu pobrania katalogu.") end)
 end
-refresh=function() if not M.enabled or M.sync then return end;M.sync={rules={},locations={}};pageRequest("rules",0) end
+refresh=function(verbose)
+ if not M.enabled then return end
+ if M.sync then if verbose then M.sync.verbose=true;say("Synchronizacja juz trwa.") end;return end
+ M.sync={rules={},locations={},verbose=verbose==true};if verbose then say("Synchronizacja katalogu...") end;pageRequest("rules",0)
+end
 local function periodic() M.refreshTimer=nil;if M.enabled then refresh();M.refreshTimer=tempTimer(60,periodic) end end
 local function stop(silent)
  M.enabled=false;M.revision=nil;M.rules={};M.locations={};M.present={};M.queue={};M.sync=nil;M.pendingPost=nil;M.showAfter=nil
  for _,k in ipairs({"scanTimer","refreshTimer","syncTimeout","postTimeout"}) do if M[k] then killTimer(M[k]);M[k]=nil end end
  clearHighlights();if not silent then say("Tracker wylaczony.") end
 end
-function M.start()
+M.stop=stop
+function M.start(fresh)
  if M.enabled then return end
  if M.url=="https://bot.example.org/api/v1/mob" and ArkadiaBot and ArkadiaBot.url then M.url=ArkadiaBot.url:gsub("/api/v1/command$","/api/v1/mob") end
  if M.token=="CHANGE_ME" and ArkadiaBot then M.token=ArkadiaBot.token end
  if not M.url:match("^https://[^%s]+/api/v1/mob$") or type(M.token)~="string" or #M.token~=64 then say("Ustaw HTTPS i osobisty token API.");return end
  if not connected() then say("Najpierw polacz sie z gra.");return end
- M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};periodic();say("Tracker wlaczony; oczekiwanie na GMCP.")
+ M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=not fresh;M.present={};say("Tracker wlaczony.");refresh(true);M.refreshTimer=tempTimer(60,periodic)
 end
 function M.show(filter)
  if not M.revision then say("Brak aktualnego katalogu. Uzyj /bot mob on.");return end
@@ -94,16 +100,21 @@ function M.show(filter)
  say("Lokacje: "..#rows..". Wizyty tylko lokalnie.")
 end
 function M.command(cmd,arg)
- if cmd=="on" then M.start() elseif cmd=="off" then stop() elseif cmd=="sync" then if M.enabled then refresh() else say("Tracker wylaczony.") end elseif cmd=="list" then if M.enabled then if M.sync or not M.revision then M.showAfter=arg or "";refresh() else M.show(arg) end else say("Tracker wylaczony.") end elseif cmd=="map" then M.mapOn=arg=="on";highlight();say("Mapa "..(M.mapOn and "ON" or "OFF")) elseif cmd=="reset" then M.visits={};save();say("Wyczyszczono tylko lokalne wizyty.") elseif cmd=="import" then local old={};local ok=pcall(table.load,getMudletHomeDir().."/mob_targets.lua",old);if not ok then say("Brak starej bazy wizyt.");return end;local count=0;for _,l in pairs(old) do if type(l)=="table" and l.kind and tonumber(l.room_id) and tonumber(l.last_visit) then if visit(l.kind,tonumber(l.room_id),tonumber(l.last_visit)) then count=count+1 end end end;save();say("Zaimportowano lokalne wizyty: "..count) else say("Komendy: on off list sync map reset import") end
+ if cmd=="on" then M.start() elseif cmd=="off" then stop() elseif cmd=="sync" then if M.enabled then refresh(true) else say("Tracker wylaczony.") end elseif cmd=="list" then if M.enabled then if M.sync or not M.revision then M.showAfter=arg or "";refresh() else M.show(arg) end else say("Tracker wylaczony.") end elseif cmd=="map" then M.mapOn=arg=="on";highlight();say("Mapa "..(M.mapOn and "ON" or "OFF")) elseif cmd=="reset" then M.visits={};save();say("Wyczyszczono tylko lokalne wizyty.") elseif cmd=="import" then local old={};local ok=pcall(table.load,getMudletHomeDir().."/mob_targets.lua",old);if not ok then say("Brak starej bazy wizyt.");return end;local count=0;for _,l in pairs(old) do if type(l)=="table" and l.kind and tonumber(l.room_id) and tonumber(l.last_visit) then if visit(l.kind,tonumber(l.room_id),tonumber(l.last_visit)) then count=count+1 end end end;save();say("Zaimportowano lokalne wizyty: "..count) else say("Komendy: on off list sync map reset import") end
 end
 M.file=getMudletHomeDir().."/arkadia_mob_visits.lua";load()
 local function event(name,fn) M.handlers[#M.handlers+1]=registerAnonymousEventHandler(name,fn) end
 event("amapNewLocation",function(_,id) if not M.enabled then return end;M.current=tonumber(id) or room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};if M.scanTimer then killTimer(M.scanTimer);M.scanTimer=nil end;if M.current then touch(M.current) end end)
 event("gmcp.objects.nums",function() if M.enabled then M.current=room();M.awaiting=false;schedule() end end)
 event("gmcp_parsing_finished",function() if M.enabled and not M.awaiting then schedule() end end)
-event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);if not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();say("Nieprawidlowa odpowiedz katalogu.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh();return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
+event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);if not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();say("Nieprawidlowa odpowiedz katalogu.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
 event("sysGetHttpError",function(_,_,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();say("Brak dostepu lub blad polaczenia z katalogiem.") end end)
-event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);if ok and type(d)=="table" and d.added~=nil then if d.added>0 then refresh() end;flush();schedule() end end)
+event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);if ok and type(d)=="table" and d.added~=nil then if type(d.added)=="number" and d.added>0 then
+ if type(d.added_locations)=="table" and #d.added_locations>0 then
+  for _,l in ipairs(d.added_locations) do say("Dodano moba: "..text(l.kind).." | ID: "..tostring(l.room_id).." | "..text(l.region)) end
+ else say("Dodano lokacje mobow: "..d.added.." | ID: "..p.report.room_id) end
+ refresh()
+ end;flush();schedule() end end)
 event("sysPostHttpError",function(_,_,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.present={};M.queue={};M.revision=nil;refresh() end end)
 for _,name in ipairs({"sysDisconnectionEvent","sysConnectionEvent","sysExitEvent"}) do event(name,function() stop(true) end) end
 -- Only the shared /bot alias is installed by arkadia_config.lua.

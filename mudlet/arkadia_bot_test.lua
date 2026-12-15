@@ -27,6 +27,6 @@ ArkadiaBot.token='test-token'
 ArkadiaBot.command('info','version','')
 assert(request.module=='info' and request.command=='version')
 done('Arkadia Bot v0.7.1')
-assert(table.concat(output):find('Mudlet script v0.8.4',1,true))
+assert(table.concat(output):find('Mudlet script v0.8.6',1,true))
 assert(table.concat(output):find('Arkadia Bot v0.7.1',1,true))
 print('Lua version request: PASS')

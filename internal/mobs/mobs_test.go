@@ -65,6 +65,16 @@ func TestSharedMobs(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatal(w.Code, w.Body)
 		}
+		var receipt struct {
+			Added          int
+			AddedLocations []Location `json:"added_locations"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Added != 1-i || len(receipt.AddedLocations) != 1-i {
+			t.Fatal(w.Body.String())
+		}
+		if i == 0 && (receipt.AddedLocations[0].Kind != "wiwerna" || receipt.AddedLocations[0].RoomID != 1234) {
+			t.Fatal(receipt)
+		}
 	}
 	if len(s.snapshot().Locations) != 1 {
 		t.Fatal(s.snapshot())

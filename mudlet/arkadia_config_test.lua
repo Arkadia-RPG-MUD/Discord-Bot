@@ -13,13 +13,24 @@ function getPlayerRoom() return 42 end
 function tempTimer(_,fn) nextID=nextID+1;timers[nextID]=fn;return nextID end
 function killTimer(id) timers[id]=nil end
 function updateMap() end
+function getRoomArea() return 1 end
+function getRoomAreaName() return "Brokilon" end
+function highlightRoom() end
+function unHighlightRoom() end
 function table.load() end
 function table.save() end
-local posts={}
+local posts,gets={},{}
 function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,data=data};return true end
-function getHTTP() return true end
+function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
-yajl={to_string=function(d) if d.server~=nil then return string.format('{"server":"%s","token":"%s"}',d.server,d.token) end;return d end,to_value=function(s) if type(s)=="table" then return s end;return {server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')} end}
+yajl={to_string=function(d)
+ if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled)) end;return d
+end,to_value=function(s)
+ if type(s)=="table" then return s end
+ local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
+ for _,k in ipairs({"mob_enabled","mob_map","radar_enabled"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ return d
+end}
 local function loadPackage()
  if arg[2] then dofile(arg[2]);return end
  for _,f in ipairs({'arkadia_bot','arkadia_radar','arkadia_mob','arkadia_config'}) do dofile('mudlet/'..f..'.lua') end
@@ -37,6 +48,7 @@ local unrelatedEvent=registerAnonymousEventHandler("someOtherEvent",function()en
 -- Optional actual previous package source, for upgrade regression checks.
 if arg[3] then dofile(arg[3]) end
 loadPackage()
+assert(ArkadiaMob.mapOn, "Fresh profile should enable mob highlights")
 assert(mob_tracker==nil and not old.config.auto_add_enabled and old.cleared)
 assert(not aliases[legacyAlias] and not events[legacyEvent] and not timers[legacyTimer])
 local function checkAliases()
@@ -91,3 +103,38 @@ uninstall(nil,"OtherPackage");checkAliases()
 uninstall(nil,"ArkadiaBot");assert(count(aliases)==1 and aliases[unrelatedAlias]);assert(count(events)==1 and events[unrelatedEvent]);assert(count(timers)==0)
 loadPackage();checkAliases();assert(count(events)==eventCount)
 print('Shared Mudlet config: persistence, legacy cleanup, shared aliases, scoped help, reload/uninstall, all modules, origin changes and no token output PASS')
+
+-- Login lifecycle, permissions, persistence and sync exactly once per initial session.
+local function fire(name,...)
+ local ids={};for id,e in pairs(events) do if e[1]==name and type(e[2])=="function" then ids[#ids+1]=id end end
+ table.sort(ids);for _,id in ipairs(ids) do if events[id] then events[id][2](name,...) end end
+end
+B.command('config','token',token)
+B.command('mob','map','off')
+loadPackage();assert(not ArkadiaMob.mapOn, 'Explicit map OFF must survive reload')
+amap={curr={id=42}};gmcp={objects={nums={}}}
+fire('sysConnectionEvent')
+local p0,g0=#posts,#gets
+fire('gmcp.objects.nums');fire('gmcp.objects.nums')
+assert(#posts==p0+1 and #gets==g0 and not ArkadiaMob.enabled)
+local startup=posts[#posts].url
+fire('sysPostHttpDone',startup,{modules={'mob','map'}})
+assert(ArkadiaMob.enabled and not ArkadiaRadar.enabled and not ArkadiaMob.mapOn and #gets==g0+1)
+fire('gmcp.objects.nums');assert(#gets==g0+1)
+fire('sysGetHttpDone',gets[#gets],{revision=1,items={},next=-1})
+fire('sysGetHttpDone',gets[#gets],{revision=1,items={},next=-1})
+assert(table.concat(output):find('Synchronizacja zakonczona: 0 lokacji, 0 regul.',1,true))
+B.command('mob','map','on');B.command('map','on','');assert(ArkadiaRadar.enabled and ArkadiaMob.mapOn)
+B.command('mob','off','');assert(not ArkadiaMob.enabled)
+fire('sysDisconnectionEvent');assert(not ArkadiaRadar.enabled)
+-- Reload with fresh login, retaining explicit OFF and map preference.
+gmcp=nil;loadPackage();assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled and ArkadiaMob.mapOn)
+gmcp={objects={nums={}}};fire('sysConnectionEvent');fire('gmcp.objects.nums')
+fire('sysPostHttpDone',posts[#posts].url,{modules={'mob','map'}})
+assert(not ArkadiaMob.enabled and ArkadiaRadar.enabled and ArkadiaMob.mapOn)
+B.command('map','off','');B.command('mob','on','');assert(ArkadiaMob.enabled and not ArkadiaRadar.enabled)
+-- A restricted account must not start a hidden module, even with saved ON.
+fire('sysDisconnectionEvent');fire('sysConnectionEvent');fire('gmcp.objects.nums')
+local ng=#gets;fire('sysPostHttpDone',posts[#posts].url,{modules={'timer'}})
+assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled and #gets==ng)
+print('Auto-start, saved ON/OFF/map, reconnect, initial sync and permission gating PASS')

@@ -243,4 +243,19 @@ func TestMudletHelpAccountMiddleware(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
+	for _, tc := range []struct {
+		token string
+		code  int
+	}{{token, 200}, {"", 401}} {
+		r := httptest.NewRequest("POST", "/api/v1/command?startup=test", strings.NewReader(`{"module":"info","command":"modules","params":{"status":"active"}}`))
+		if tc.token != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code || (tc.code == 200 && strings.TrimSpace(w.Body.String()) != `{"modules":["mob"]}`) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+
 }

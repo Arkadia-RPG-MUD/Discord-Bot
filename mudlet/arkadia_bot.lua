@@ -1,9 +1,23 @@
--- Create a new Script OUTSIDE the Arkadia package. Paste this file there.
--- Set URL and token locally; do not share the token in exports/screenshots.
+-- Timer module of the unified ArkadiaBot package. Do not install separately.
+-- Clean up the previous package instance before creating any new handlers.
+if ArkadiaBot then
+  if type(ArkadiaBot.uninstall) == "function" then
+    ArkadiaBot.uninstall()
+  else
+    -- Upgrade from v0.8.1/v0.8.2 (which did not expose a common uninstall).
+    if ArkadiaBot.configAlias then pcall(killAlias, ArkadiaBot.configAlias) end
+    for _,field in ipairs({"doneHandler", "errorHandler", "packageHandler"}) do
+      local id = ArkadiaBot[field]
+      if id then pcall(killAnonymousEventHandler, id) end
+      ArkadiaBot[field] = nil
+    end
+    ArkadiaBot.configAlias = nil
+  end
+end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.8.2"
+ArkadiaBot.version = "0.8.3"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -180,5 +194,4 @@ if ArkadiaBot.doneHandler then killAnonymousEventHandler(ArkadiaBot.doneHandler)
 if ArkadiaBot.errorHandler then killAnonymousEventHandler(ArkadiaBot.errorHandler) end
 ArkadiaBot.doneHandler=registerAnonymousEventHandler("sysPostHttpDone", "ArkadiaBot.onDone")
 ArkadiaBot.errorHandler=registerAnonymousEventHandler("sysPostHttpError", "ArkadiaBot.onError")
--- Alias regex: ^/bot\s+(\w+)\s+(\w+)(?:\s+(.*))?$
--- Alias body: ArkadiaBot.command(matches[2], matches[3], matches[4] or "")
+-- The sole /bot alias is installed by arkadia_config.lua.

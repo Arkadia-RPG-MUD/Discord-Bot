@@ -1,4 +1,4 @@
--- Separate Script outside Arkadia. Configure locally, never export the token.
+-- Radar module of the unified ArkadiaBot package. Do not install separately.
 if ArkadiaRadar and ArkadiaRadar.uninstall then ArkadiaRadar.uninstall() end
 ArkadiaRadar = {url="https://bot.example.org/api/v1/map/position", token="CHANGE_ME", enabled=false, handlers={}, lastSent=0, seq=0}
 local R=ArkadiaRadar
@@ -41,10 +41,11 @@ end
 function R.status() say(R.enabled and ("Radar wlaczony. Lokacja: "..tostring(R.lastRoom or "nieznana")) or "Radar wylaczony.") end
 function R.uninstall()
   R.stop(true)
-  if R.alias then killAlias(R.alias) end
-  for _,id in ipairs(R.handlers) do killAnonymousEventHandler(id) end
+  if R.alias then pcall(killAlias,R.alias);R.alias=nil end
+  for _,id in pairs(R.handlers) do pcall(killAnonymousEventHandler,id) end
+  R.handlers={}
 end
-R.alias=tempAlias("^/radar (on|off|status)$",function() local c=matches[2];if c=="on" then R.start() elseif c=="off" then R.stop() else R.status() end end)
+-- Only the shared /bot alias is installed by arkadia_config.lua.
 for _,event in ipairs({"sysDisconnectionEvent","sysExitEvent","sysConnectionEvent"}) do R.handlers[#R.handlers+1]=registerAnonymousEventHandler(event,function() R.stop(true) end) end
 R.handlers[#R.handlers+1]=registerAnonymousEventHandler("sysPostHttpError",function(_,_,url)
   if type(url)=="string" and url:sub(1,#R.url+5)==R.url.."?seq=" then

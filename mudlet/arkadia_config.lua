@@ -80,13 +80,43 @@ function B.command(module,command,raw)
     say("Serwer: "..(C.server~="" and C.server or "nieustawiony").." | Token: "..(C.token~="" and "ustawiony" or "brak"))
   else say("Komendy: /bot config server URL | token TOKEN | status | clear") end
 end
+-- Retire only the known legacy Mob Tracker supplied with the migration.
+-- Never delete saved files, nor disable aliases/scripts belonging to Arkadia itself.
+-- A permanent old script must still be disabled in the Script editor, otherwise
+-- it can re-register its handlers on the next profile reload.
+local function retireLegacyMob()
+  local old=mob_tracker
+  if type(old)~="table" or type(old.auto_scan_current_room)~="function"
+      or type(old.config)~="table" or type(old.aliases)~="table"
+      or type(old.handlers)~="table" or type(old.runtime)~="table" then return false end
+  old.config.auto_add_enabled=false
+  for _,id in pairs(old.aliases) do pcall(killAlias,id) end
+  for _,id in pairs(old.handlers) do pcall(killAnonymousEventHandler,id) end
+  if old.runtime.scan_timer then pcall(killTimer,old.runtime.scan_timer) end
+  old.runtime.scan_timer=nil;old.aliases={};old.handlers={}
+  if type(old.map_unhighlight_all)=="function" then pcall(old.map_unhighlight_all,old) end
+  -- Its delayed callbacks consult this global, so they become no-ops.
+  mob_tracker=nil
+  return true
+end
+if retireLegacyMob() then
+  say("Stary Mob Tracker zatrzymany. Wylacz jego skrypt w edytorze Mudleta, aby nie uruchomil sie ponownie.")
+end
 apply()
+function B.uninstall()
+  if ArkadiaRadar and ArkadiaRadar.uninstall then ArkadiaRadar.uninstall() end
+  if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
+  for _,field in ipairs({"doneHandler","errorHandler","packageHandler"}) do
+    local id=B[field];if id then pcall(killAnonymousEventHandler,id) end
+    B[field]=nil
+  end
+  if B.configAlias then pcall(killAlias,B.configAlias);B.configAlias=nil end
+  B.uninstall=nil
+end
+-- All user commands pass through this single owned alias. The old manual
+-- /bot alias, if present, must be disabled by the user in the Alias editor.
 B.configAlias=tempAlias("^/bot\\s+(\\w+)\\s+(\\w+)(?:\\s+(.*))?$",function() B.command(matches[2],matches[3],matches[4] or "") end)
 B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
-  if name~="ArkadiaBot" then return end
-  ArkadiaRadar.uninstall();ArkadiaMob.uninstall()
-  for _,id in ipairs({B.doneHandler,B.errorHandler,B.packageHandler}) do pcall(killAnonymousEventHandler,id) end
-  if B.configAlias then pcall(killAlias,B.configAlias) end
-  B.configAlias=nil;B.doneHandler=nil;B.errorHandler=nil;B.packageHandler=nil
+  if name=="ArkadiaBot" then B.uninstall() end
 end)
 say("Arkadia Bot v"..B.version..". /bot config status")

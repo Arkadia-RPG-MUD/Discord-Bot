@@ -1,6 +1,18 @@
-# Arkadia Bot — framework gildii v0.8.1
+# Arkadia Bot — framework gildii v0.8.3
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.8.3 — jeden alias i usunięcie podwójnej obsługi w Mudlecie
+
+Pakiet sam rejestruje **jeden** alias `/bot`. Nie tworzy już skrótów `/mob`, `/mob_*`, `/radar`. Przy ponownym ładowaniu sprząta własne aliasy, handlery i timery; zatrzymuje również wykryty stary tracker `mob_tracker` (wariant v3.3 z wcześniejszej migracji) bez usuwania jego plików. Nie może bezpiecznie usuwać ręcznie utworzonych aliasów ani trwale wyłączać samodzielnych skryptów w profilu. Przed instalacją:
+
+1. Wyłącz lub usuń stary samodzielny Mob Tracker i ręcznie instalowane `arkadia_bot.lua`, `arkadia_config.lua`, `arkadia_radar.lua`, `arkadia_mob.lua`. W edytorze **Aliases** wyłącz własny stary alias `/bot`, a także stare `/mob` lub `/radar`, jeśli zostały ręcznie utworzone. Nie wyłączaj podstawowego pakietu Arkadii ani `/idz`.
+2. W Package Manager usuń poprzedni pakiet ArkadiaBot. Zamknij i uruchom ponownie profil Mudleta (usuwa pozostałe dynamiczne handlery starego skryptu), następnie zainstaluj tylko jeden nowy pakiet. Konfiguracja pozostaje w `arkadia_bot_config.json`.
+3. Sprawdź `/bot config status` (jedna odpowiedź), `/bot info version` (jedna linia wersji klienta i jedna serwera) oraz `/bot mob on`, `/bot mob list`. Samo `/mob` nie należy już do pakietu. Jeśli stary alias nadal działa, wyłącz jego źródło w profilu.
+
+Katalog mobów i reguły nadal pochodzą tylko z serwera. Lokalny `arkadia_mob_visits.lua` zawiera wyłącznie czasy wizyt według rodzaju i ID lokacji, zgodnie z pierwotnym projektem. Stare pliki `mob_targets.lua`, `mob_targets_global.lua`, `mob_descriptions_global.lua`, `mob_tracker_settings.lua` nie są używane przez nowy tracker do tworzenia tabeli; można je zachować jako kopię, nie są automatycznie usuwane. Opcjonalny `/bot mob import` importuje jedynie prywatne czasy wizyt. `/bot mob reset` czyści tylko te czasy. Moduł nie migruje automatycznie starej globalnej bazy lokacji.
+
+Wgraj nowy pakiet bez zmiany serwera, aby od razu naprawić klienta. Aktualizacja Go do 0.8.3 jest potrzebna, by `/account` udostępniało nowy pakiet i by wersja serwera była zgodna; API pozostaje bez zmian. Nie wymaga zmiany `.env`, tokenów, katalogu mobów ani rejestracji Discorda.
 
 ## v0.8.1 — postacie, konfiguracja Discorda i wspólny pakiet Mudleta
 

@@ -1,6 +1,4 @@
--- Arkadia Bot Mob Tracker v0.8.2. Install outside the Arkadia package.
--- Configure URL/token in this script or reuse ArkadiaBot's personal token.
--- Disable the old tracker script to avoid duplicate aliases and highlights.
+-- Mob Tracker module of the unified ArkadiaBot package. Do not install separately.
 if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
 ArkadiaMob = {url="https://bot.example.org/api/v1/mob", token="CHANGE_ME", enabled=false, handlers={}, aliases={}, visits={}, rules={}, locations={}, present={}, queue={}, revision=nil, serial=0, mapOn=false, highlighted={}}
 local M=ArkadiaMob
@@ -82,7 +80,7 @@ function M.start()
  M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};periodic();say("Tracker wlaczony; oczekiwanie na GMCP.")
 end
 function M.show(filter)
- if not M.revision then say("Brak aktualnego katalogu. Uzyj /mob_on.");return end
+ if not M.revision then say("Brak aktualnego katalogu. Uzyj /bot mob on.");return end
  filter=norm(filter);local rows={};local current=room()
  for _,l in ipairs(M.locations) do if filter=="" or norm(l.kind)==filter then
   local id=tonumber(l.room_id);local d=nil;if id and current then if id==current then d=0 else local ok,found=pcall(getPath,current,id);if ok and found and type(speedWalkPath)=="table" then d=#speedWalkPath end end end
@@ -108,9 +106,10 @@ event("sysGetHttpError",function(_,_,url) if M.sync and M.sync.url==url then if 
 event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);if ok and type(d)=="table" and d.added~=nil then if d.added>0 then refresh() end;flush();schedule() end end)
 event("sysPostHttpError",function(_,_,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.present={};M.queue={};M.revision=nil;refresh() end end)
 for _,name in ipairs({"sysDisconnectionEvent","sysConnectionEvent","sysExitEvent"}) do event(name,function() stop(true) end) end
-local function alias(regex,fn) M.aliases[#M.aliases+1]=tempAlias(regex,fn) end
-alias("^/mob(?:\\s+(.*))?$",function() M.command("list",matches[2] or "") end)
-alias("^/mob_(on|off|sync|reset|import)$",function() M.command(matches[2],"") end)
-alias("^/mob_mapa (on|off)$",function() M.command("map",matches[2]) end)
-function M.uninstall() stop(true);for _,id in ipairs(M.handlers) do killAnonymousEventHandler(id) end;for _,id in ipairs(M.aliases) do killAlias(id) end end
-say("Mob Tracker v0.8.2. /mob_on - wlacz; /mob - lista.")
+-- Only the shared /bot alias is installed by arkadia_config.lua.
+function M.uninstall()
+ stop(true)
+ for _,id in pairs(M.handlers) do pcall(killAnonymousEventHandler,id) end
+ for _,id in pairs(M.aliases) do pcall(killAlias,id) end
+ M.handlers={};M.aliases={}
+end

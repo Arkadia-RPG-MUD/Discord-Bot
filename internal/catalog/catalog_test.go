@@ -3,6 +3,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,7 +53,7 @@ func TestEditableKeyCatalog(t *testing.T) {
 		t.Fatal(e)
 	}
 	entry, e := c.Resolve("złoty klucz", "key")
-	if e != nil || entry.MapURL() != "https://delwing.github.io/arkadia-mapa/?loc=12345" || entry.UseDescription != "test" {
+	if e != nil || entry.MapURL() != "https://delwing.github.io/arkadia-mapa/?loc=12345" || entry.Description != "test" || entry.UseDescription != "" {
 		t.Fatal(entry, e)
 	}
 	if e = os.WriteFile(p, []byte(`[{"kind":"key","name":"zloty klucz","location_id":"bad"}]`), 0600); e != nil {
@@ -116,7 +117,7 @@ func TestKeyRegionChoices(t *testing.T) {
 		t.Fatal(legacy)
 	}
 	edit := legacy
-	edit.UseDescription = "test"
+	edit.Description = "test"
 	if err := c.UpdateKey(legacy.Name, legacy.Revision(), edit); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,45 @@ func TestKeyRegionChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := reload.Resolve(legacy.Name, "key")
-	if got.Region != legacy.Region || got.UseDescription != "test" {
+	if got.Region != legacy.Region || got.Description != "test" {
 		t.Fatal(got)
+	}
+}
+
+func TestMergeLegacyDescriptions(t *testing.T) {
+	c, _ := Load("")
+	path := filepath.Join(t.TempDir(), "keys.json")
+	raw := `[{"name":"a","kind":"key","description":"First","use_description":"Second","location_id":"42"},{"name":"b","kind":"key","description":"Same","use_description":"Same"},{"name":"c","kind":"key","use_description":"Only legacy"}]`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.LoadKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"a": "First / Second", "b": "Same", "c": "Only legacy"} {
+		e, err := c.Resolve(n, "key")
+		if err != nil || e.Description != want || e.UseDescription != "" {
+			t.Fatal(e, err)
+		}
+	}
+	e, _ := c.Resolve("a", "key")
+	if e.LocationID != "42" {
+		t.Fatal(e)
+	}
+	rev := e.Revision()
+	e.Description = ""
+	if err := c.UpdateKey(e.Name, rev, e); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.LoadKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = c.Resolve("a", "key")
+	if e.Description != "" {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "use_description") {
+		t.Fatal(string(b))
 	}
 }

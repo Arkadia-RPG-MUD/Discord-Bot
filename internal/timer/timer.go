@@ -49,7 +49,8 @@ type View struct {
 	Status         string    `json:"status"`
 	RemainingHours float64   `json:"remaining_hours"`
 	UseLocationID  string    `json:"use_location_id,omitempty"`
-	UseDescription string    `json:"use_description,omitempty"`
+	Description    string    `json:"description,omitempty"`
+	UseDescription string    `json:"use_description,omitempty"` // compatibility with older Mudlet clients
 	MapURL         string    `json:"map_url,omitempty"`
 	ExpiresLocal   string    `json:"expires_local"`
 }
@@ -66,7 +67,8 @@ func (s *Service) view(i Item, now time.Time) View {
 	if s.Catalog != nil && i.Kind == "key" {
 		if e, err := s.Catalog.Resolve(i.Name, "key"); err == nil {
 			v.UseLocationID = e.LocationID
-			v.UseDescription = e.UseDescription
+			v.Description = e.Description
+			v.UseDescription = e.Description
 			v.MapURL = e.MapURL()
 		}
 	}

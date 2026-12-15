@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 )
 
 const pageSize = 5
@@ -50,9 +51,6 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	if kind == "" {
 		kind = "all"
 	}
-	pages := max(1, (len(items)+pageSize-1)/pageSize)
-	page = max(0, min(page, pages-1))
-	var b strings.Builder
 	title := "Timery — aktywne"
 	if kind == "archive" {
 		title = "Archiwum"
@@ -61,12 +59,17 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	} else if kind == "magic" {
 		title = "Magia — aktywna"
 	}
-	fmt.Fprintf(&b, "**%s · %d przedmiotów · %d/%d**\nNajbliższe wygaśnięcie na górze · czas serwera\n", title, len(items), page+1, pages)
-	opts := []M{}
-	for _, v := range items[page*pageSize : min(len(items), (page+1)*pageSize)] {
-		k := "K"
+	// Limit both the number of items and the embed length.
+	type listRow struct {
+		text   string
+		option M
+	}
+	chunks := [][]listRow{{}}
+	used := 0
+	for _, v := range items {
+		k, symbol := "K", "🔑 K"
 		if v.Kind == "magic" {
-			k = "M"
+			k, symbol = "M", "🔮 M"
 		}
 		shared := "—"
 		if len(v.Allies) > 0 {
@@ -76,19 +79,41 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 		if loc == "" {
 			loc = "—"
 		}
-		symbol := "🔑 K"
-		if k == "M" {
-			symbol = "🔮 M"
+		var row strings.Builder
+		fmt.Fprintf(&row, "\n**%s · %s**\n", symbol, link(short(v.Name, 100), v.MapURL))
+		if v.Kind == "key" {
+			if desc := strings.TrimSpace(v.Description); desc != "" {
+				fmt.Fprintf(&row, "%s\n", md(short(desc, 1024)))
+			} else {
+				row.WriteString("🔴 **Brak opisu — uzupełnij w katalogu kluczy (WWW).**\n")
+			}
 		}
-		fmt.Fprintf(&b, "\n**%s · %s**\n", symbol, link(short(v.Name, 100), v.MapURL))
-		fmt.Fprintf(&b, "**%.1f h** · Wygasa: %s\n", v.RemainingHours, v.ExpiresLocal)
-		fmt.Fprintf(&b, "Wspólny: %s · Wyjęcie: %s\n", md(short(shared, 80)), md(short(loc, 110)))
-		fmt.Fprintf(&b, "ID: `%s`\n", v.ID)
+		fmt.Fprintf(&row, "**%.1f h** · Wygasa: %s\n", v.RemainingHours, v.ExpiresLocal)
+		fmt.Fprintf(&row, "Wspólny: %s · Wyjęcie: %s\n", md(short(shared, 80)), md(short(loc, 110)))
+		fmt.Fprintf(&row, "ID: `%s`\n", v.ID)
 		if kind == "archive" {
-			fmt.Fprintf(&b, "↳ %s\n", v.Status)
+			fmt.Fprintf(&row, "↳ %s\n", v.Status)
 		}
+		text := row.String()
+		size := len(utf16.Encode([]rune(text)))
+		n := len(chunks) - 1
+		if len(chunks[n]) >= pageSize || (len(chunks[n]) > 0 && used+size > 3800) {
+			chunks = append(chunks, []listRow{})
+			n++
+			used = 0
+		}
+		chunks[n] = append(chunks[n], listRow{text: text, option: M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)}})
+		used += size
+	}
+	pages := len(chunks)
+	page = max(0, min(page, pages-1))
+	var b strings.Builder
+	fmt.Fprintf(&b, "**%s · %d przedmiotów · %d/%d**\nNajbliższe wygaśnięcie na górze · czas serwera\n", title, len(items), page+1, pages)
+	opts := []M{}
+	for _, row := range chunks[page] {
+		b.WriteString(row.text)
 		if kind != "archive" {
-			opts = append(opts, M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)})
+			opts = append(opts, row.option)
 		}
 	}
 	if len(items) == 0 {
@@ -140,7 +165,7 @@ func (h Handler) keysPage(ctx context.Context, page int, update bool) M {
 		if desc == "" {
 			desc = "brak opisu"
 		}
-		fmt.Fprintf(&b, "%s | %s | %s\n", link(short(entry.Name, 100), entry.MapURL()), md(id), md(short(desc, 100))+" | "+md(short(entry.UseDescription, 100)))
+		fmt.Fprintf(&b, "%s | %s | %s\n", link(short(entry.Name, 100), entry.MapURL()), md(id), md(short(desc, 100)))
 	}
 	data := M{"content": "", "embeds": []M{{"description": b.String()}}, "allowed_mentions": M{"parse": []string{}}, "components": []M{{"type": 1, "components": []M{{"type": 2, "style": 2, "label": "Poprzednia", "custom_id": fmt.Sprintf("timer:keys:%d:prev", max(0, page-1)), "disabled": page == 0}, {"type": 2, "style": 2, "label": "Następna", "custom_id": fmt.Sprintf("timer:keys:%d:next", min(pages-1, page+1)), "disabled": page == pages-1}}}}}
 	typ := 4

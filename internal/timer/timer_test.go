@@ -130,7 +130,7 @@ func TestRetentionAndMap(t *testing.T) {
 	for n := range c.Entries {
 		if c.Entries[n].Name == "zloty klucz" {
 			c.Entries[n].LocationID = "12345"
-			c.Entries[n].UseDescription = "test destination"
+			c.Entries[n].Description = "test destination"
 		}
 	}
 	st, _ := Open(filepath.Join(t.TempDir(), "db.json"))
@@ -147,7 +147,7 @@ func TestRetentionAndMap(t *testing.T) {
 		return v
 	}
 	v := call("add", map[string]string{"raw": "zloty klucz AL,OS", "location": "Rusalka"}).(View)
-	if v.UseLocationID != "12345" || v.Location != "Rusalka" || v.MapURL == "" || len(v.Allies) != 2 {
+	if v.Description != "test destination" || v.UseDescription != v.Description || v.UseLocationID != "12345" || v.Location != "Rusalka" || v.MapURL == "" || len(v.Allies) != 2 {
 		t.Fatal(v)
 	}
 	call("delete", map[string]string{"id": v.ID})

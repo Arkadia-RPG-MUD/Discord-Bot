@@ -87,14 +87,17 @@ func TestCatalogEditorWebOnly(t *testing.T) {
 		req := httptest.NewRequest("GET", "/?view=keys&key_edit="+tc.name, nil)
 		req.SetBasicAuth("a", "p")
 		w := do(req)
-		for _, want := range []string{`<select name="region">`, `value="Ishtar"`, `value="Imperium"`, tc.selected} {
+		if strings.Contains(w.Body.String(), "Przeznaczenie") || strings.Contains(w.Body.String(), "Opis z katalogu") || strings.Contains(w.Body.String(), `name="use_description"`) {
+			t.Fatal("obsolete field visible")
+		}
+		for _, want := range []string{`<th>Opis</th>`, `<label>Opis<textarea`, `<select name="region">`, `value="Ishtar"`, `value="Imperium"`, tc.selected} {
 			if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 				t.Fatalf("missing %q: %s", want, w.Body.String())
 			}
 		}
 	}
 	e, _ := c.Resolve("zloty klucz", "key")
-	params := url.Values{"command": {"key_update"}, "name": {"zloty klucz"}, "revision": {e.Revision()}, "location_id": {"12345"}, "region": {"Ishtar"}, "description": {"Brokilon"}, "use_description": {"Skarbiec"}}
+	params := url.Values{"command": {"key_update"}, "name": {"zloty klucz"}, "revision": {e.Revision()}, "location_id": {"12345"}, "region": {"Ishtar"}, "description": {"Brokilon"}}
 	post := func(auth, origin bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/?view=keys", strings.NewReader(params.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -129,7 +132,7 @@ func TestCatalogEditorWebOnly(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	v, err := r.Execute(context.Background(), core.Request{Module: "timer", Command: "show", Params: map[string]string{"id": id}})
-	if err != nil || v.(timer.View).UseLocationID != "12345" {
+	if err != nil || v.(timer.View).UseLocationID != "12345" || v.(timer.View).Description != "Brokilon" {
 		t.Fatal(v, err)
 	}
 	params.Set("location_id", "12346")
@@ -141,7 +144,7 @@ func TestCatalogEditorWebOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, _ := reload.Resolve("zloty klucz", "key")
-	if saved.LocationID != "12345" || saved.UseDescription != "Skarbiec" || len(reload.Search("", "key", 1000)) != 64 {
+	if saved.LocationID != "12345" || saved.Description != "Brokilon" || saved.UseDescription != "" || len(reload.Search("", "key", 1000)) != 64 {
 		t.Fatal(saved)
 	}
 	params.Set("revision", saved.Revision())

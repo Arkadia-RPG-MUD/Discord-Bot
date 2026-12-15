@@ -132,7 +132,7 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "katalog niedostępny", 503)
 				return
 			}
-			fields := catalog.Entry{Name: params["name"], Kind: "key", LocationID: params["location_id"], Region: params["region"], Description: params["description"], UseDescription: params["use_description"]}
+			fields := catalog.Entry{Name: params["name"], Kind: "key", LocationID: params["location_id"], Region: params["region"], Description: params["description"]}
 			e := h.Catalog.UpdateKey(params["name"], params["revision"], fields)
 			if e == nil {
 				http.Redirect(w, r, base+"?view=keys", 303)

@@ -15,7 +15,7 @@ ET.SubElement(script,'name').text = 'ArkadiaBot'
 ET.SubElement(script,'packageName').text = 'ArkadiaBot'
 ET.SubElement(script,'script').text = code
 ET.SubElement(script,'eventHandlerList')
-version = '0.8.1'
+version = '0.8.2'
 manifest = f'mpackage = "ArkadiaBot"\nversion = "{version}"\ntitle = "Arkadia Bot"\ndescription = "Arkadia Bot shared Mudlet client"\n'
 out = Path(sys.argv[1]) if len(sys.argv)>1 else root/'mudlet'/'ArkadiaBot.mpackage'
 with ZipFile(out,'w',ZIP_DEFLATED) as z:

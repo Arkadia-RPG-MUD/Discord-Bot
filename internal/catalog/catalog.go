@@ -35,6 +35,21 @@ type Catalog struct {
 	MagicLoaded bool
 }
 
+// Merge the retired purpose field into the single editable description.
+// This also preserves catalogs created with older releases.
+func (e *Entry) mergeDescription() {
+	e.Description = strings.TrimSpace(e.Description)
+	legacy := strings.TrimSpace(e.UseDescription)
+	if legacy != "" && legacy != e.Description {
+		if e.Description == "" {
+			e.Description = legacy
+		} else {
+			e.Description += " / " + legacy
+		}
+	}
+	e.UseDescription = ""
+}
+
 func Normalize(s string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer("ą", "a", "ć", "c", "ę", "e", "ł", "l", "ń", "n", "ó", "o", "ś", "s", "ź", "z", "ż", "z").Replace(strings.ToLower(s))), " ")
 }
@@ -42,6 +57,9 @@ func Load(path string) (*Catalog, error) {
 	c := &Catalog{}
 	if e := json.Unmarshal(keys, &c.Entries); e != nil {
 		return nil, e
+	}
+	for i := range c.Entries {
+		c.Entries[i].mergeDescription()
 	}
 	if path == "" {
 		return c, nil
@@ -217,6 +235,9 @@ func (c *Catalog) LoadKeys(path string) error {
 		return fmt.Errorf("pusty katalog kluczy")
 	}
 	seen := map[string]bool{}
+	for i := range entries {
+		entries[i].mergeDescription()
+	}
 	for _, e := range entries {
 		k := Normalize(e.Name)
 		if k == "" || seen[k] || e.Kind != "key" || (e.LocationID != "" && e.MapURL() == "") {
@@ -291,10 +312,12 @@ func (c *Catalog) UpdateKey(name, revision string, fields Entry) error {
 		}
 		fields.LocationID = strconv.FormatUint(n, 10)
 	}
-	for _, s := range []string{fields.Region, fields.Description, fields.UseDescription} {
-		if !utf8.ValidString(s) || utf8.RuneCountInString(s) > 500 {
-			return fmt.Errorf("pole tekstowe: maksymalnie 500 znaków")
-		}
+	if !utf8.ValidString(fields.Region) || utf8.RuneCountInString(fields.Region) > 500 {
+		return fmt.Errorf("region: maksymalnie 500 znaków")
+	}
+	fields.Description = strings.TrimSpace(fields.Description)
+	if !utf8.ValidString(fields.Description) || utf8.RuneCountInString(fields.Description) > 1024 {
+		return fmt.Errorf("opis: maksymalnie 1024 znaki")
 	}
 	entries := append([]Entry(nil), c.Entries...)
 	found := false
@@ -309,7 +332,7 @@ func (c *Catalog) UpdateKey(name, revision string, fields Entry) error {
 		if fields.Region != "" && fields.Region != "Ishtar" && fields.Region != "Imperium" && fields.Region != e.Region {
 			return fmt.Errorf("region musi być Ishtar lub Imperium (lub nieustalony)")
 		}
-		e.LocationID, e.Region, e.Description, e.UseDescription = fields.LocationID, fields.Region, strings.TrimSpace(fields.Description), strings.TrimSpace(fields.UseDescription)
+		e.LocationID, e.Region, e.Description, e.UseDescription = fields.LocationID, fields.Region, fields.Description, ""
 		entries[i] = e
 		found = true
 		break

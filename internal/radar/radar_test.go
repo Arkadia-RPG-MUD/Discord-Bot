@@ -96,7 +96,7 @@ func TestRadarDiagnosticRoutes(t *testing.T) {
 	s := fixture(t)
 	for _, path := range []string{"/radar", "/radar/"} {
 		w := req(s, "GET", path, "", "", true)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "Arkadia Bot v0.8.1") || strings.Contains(w.Body.String(), "__ARKADIA_VERSION__") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Arkadia Bot v0.8.2") || strings.Contains(w.Body.String(), "__ARKADIA_VERSION__") {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 		if req(s, "GET", path, "", "", false).Code != 401 {

@@ -218,7 +218,7 @@ Worker Go publikuje jedną wiadomość na skonfigurowanym kanale, zapisuje jej I
 
 ### Katalog kluczy i lokalizacje
 
-`config/keys.json` to początkowa kopia 64 kluczy. Dane robocze zapisują się w KEY_CATALOG_FILE lub w keys.json obok DATA_FILE. `location_id` to ID miejsca UŻYCIA klucza (dodatni numer zapisany jako tekst). `use_description` opisuje przeznaczenie klucza; `description` zachowuje opis z przesłanej tabeli. `location` w timerze to tekst miejsca WYJĘCIA konkretnego przedmiotu, niezależny od katalogu. Nie znamy zweryfikowanych ID lokacji: wszystkie 64 są puste, linki pojawią się po ich uzupełnieniu. Nie wpisuj ID przykładowego ani ID miejsca zdobycia. Jedno ID miejsca użycia na klucz w tej wersji. W Mudlecie kliknięcie nazwy wywołuje `expandAlias("/idz ID")`; w WWW i Discordzie prowadzi do `https://delwing.github.io/arkadia-mapa/?loc=ID`. Katalog: `/bot timer keys` lub WWW → Katalog kluczy. Archiwum: `/bot timer archive` lub WWW → Archiwum.
+`config/keys.json` to początkowa kopia 64 kluczy. Dane robocze zapisują się w KEY_CATALOG_FILE lub w keys.json obok DATA_FILE. `location_id` to ID miejsca UŻYCIA klucza (dodatni numer zapisany jako tekst). `description` jest jedynym polem opisu klucza. Dawne `use_description` jest dołączane do opisu przy odczycie katalogu (bez powielania identycznych wartości); następny zapis katalogu usuwa stare pole. `location` w timerze to tekst miejsca WYJĘCIA konkretnego przedmiotu, niezależny od katalogu. Nie znamy zweryfikowanych ID lokacji: wszystkie 64 są puste, linki pojawią się po ich uzupełnieniu. Nie wpisuj ID przykładowego ani ID miejsca zdobycia. Jedno ID miejsca użycia na klucz w tej wersji. W Mudlecie kliknięcie nazwy wywołuje `expandAlias("/idz ID")`; w WWW i Discordzie prowadzi do `https://delwing.github.io/arkadia-mapa/?loc=ID`. Katalog: `/bot timer keys` lub WWW → Katalog kluczy. Archiwum: `/bot timer archive` lub WWW → Archiwum.
 
 ## Architektura
 
@@ -481,3 +481,8 @@ Radar ma własny panel uczestników i kontrolki strefy, poziomu, wyszukiwania po
 - `GET /version` pokaże v0.7.3. Biblioteki, rzeczywisty DAT i wizualizacja w przeglądarce wymagają testu na Ubuntu. Testy Go symulują GitHub API i sprawdzają cache, autoryzację, zachowanie pozycji i obsługę zmian. Nie deklarujemy potwierdzonego renderowania rzeczywistej mapy.
 
 Źródła API: https://github.com/Delwing/mudlet-map-renderer oraz https://github.com/Delwing/node-mudlet-map-binary-reader.
+
+
+## v0.8.2 — jeden opis klucza
+
+Katalog WWW i Mudlet mają tylko pole Opis. Publiczny rejestr kluczy Discord wyświetla opis katalogowy bezpośrednio pod nazwą; jeśli go nie ma, pokazuje czerwony symbol i komunikat o uzupełnieniu katalogu. Magia pozostaje bez zmian. Zmiana opisu aktualizuje istniejącą wiadomość przez Board Worker. Dłuższe opisy mogą zmniejszyć liczbę pozycji na stronie, aby zachować limit Discord. Nie nadpisuj roboczego `keys.json` przy wdrożeniu. Starszy pakiet Mudleta nadal obsłuży timery; aktualny pakiet usuwa zbędną kolumnę z katalogu.

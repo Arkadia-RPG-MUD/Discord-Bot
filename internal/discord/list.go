@@ -56,6 +56,10 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	title := "Timery — aktywne"
 	if kind == "archive" {
 		title = "Archiwum"
+	} else if kind == "key" {
+		title = "Klucze — aktywne"
+	} else if kind == "magic" {
+		title = "Magia — aktywna"
 	}
 	fmt.Fprintf(&b, "**%s · %d przedmiotów · %d/%d**\nNajbliższe wygaśnięcie na górze · czas serwera\n", title, len(items), page+1, pages)
 	opts := []M{}

@@ -110,7 +110,7 @@ func (w *ReminderWorker) load() error {
 		if e = json.Unmarshal(raw, &s); e != nil {
 			return e
 		}
-		if s.Channel != w.cfg.Channel || s.Sent == nil {
+		if s.Sent == nil {
 			return fmt.Errorf("reminder state invalid or belongs to another channel")
 		}
 	} else if !os.IsNotExist(e) {
@@ -120,6 +120,11 @@ func (w *ReminderWorker) load() error {
 		if r.Hours < 1 || r.Expires.IsZero() {
 			return fmt.Errorf("invalid reminder state record")
 		}
+	}
+	// Keep deduplication history when an administrator moves the notification channel.
+	if s.Channel != w.cfg.Channel {
+		s.Channel = w.cfg.Channel
+		w.dirty = true
 	}
 	w.state = s
 	w.loaded = true

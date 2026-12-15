@@ -47,6 +47,7 @@ type session struct {
 }
 type Config struct {
 	AccountActive                                                              func(string, string) bool
+	AccountDisplay                                                             func(string) string
 	AccountMode                                                                bool
 	MapFile, PlayersFile, ViewerUser, ViewerPassword, AdminUser, AdminPassword string
 	TTL                                                                        time.Duration
@@ -226,7 +227,11 @@ func (s *Service) snapshot() []Player {
 	for name, v := range s.sessions {
 		if v.Player != nil {
 			if now.Sub(v.Player.Updated) < s.cfg.TTL && (s.cfg.AccountActive == nil || s.cfg.AccountActive(name, "map")) {
-				out = append(out, *v.Player)
+				player := *v.Player
+				if s.cfg.AccountDisplay != nil {
+					player.Name = s.cfg.AccountDisplay(name)
+				}
+				out = append(out, player)
 			} else {
 				v.Player = nil
 				s.sessions[name] = v

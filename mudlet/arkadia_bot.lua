@@ -3,7 +3,7 @@
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.8.0"
+ArkadiaBot.version = "0.8.1"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -47,7 +47,7 @@ end
 
 function ArkadiaBot.request(module, command, params)
   if ArkadiaBot.token == "CHANGE_ME" then
-    cecho("<red>\n[bot] Ustaw token API w skrypcie.\n<reset>")
+    cecho("<red>\n[bot] Ustaw token API: /bot config token TOKEN.\n<reset>")
     return
   end
   local data = {module=module, command=command, params=params or {}}

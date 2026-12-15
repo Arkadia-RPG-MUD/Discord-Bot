@@ -26,6 +26,7 @@ type boardState struct {
 type Board struct {
 	router                            *core.Router
 	guild, channel, token, path, base string
+	kind, legacyPath                  string
 	client                            *http.Client
 	mu                                sync.Mutex
 	state                             boardState
@@ -38,6 +39,14 @@ type Board struct {
 func NewBoard(r *core.Router, g, ch, token, path string) *Board {
 	return &Board{router: r, guild: g, channel: ch, token: token, path: path, base: "https://discord.com/api/v10", client: &http.Client{Timeout: 12 * time.Second}}
 }
+
+// Keep state per channel; adopt the old shared message only if its channel matches.
+func NewKindBoard(r *core.Router, g, ch, token, path, kind string) *Board {
+	b := NewBoard(r, g, ch, token, path+"."+ch+".json")
+	b.kind = kind
+	b.legacyPath = path
+	return b
+}
 func (b *Board) Link() string {
 	if v := b.published.Load(); v != nil {
 		return v.(string)
@@ -49,6 +58,15 @@ func (b *Board) load() error {
 		return nil
 	}
 	raw, e := os.ReadFile(b.path)
+	if os.IsNotExist(e) && b.legacyPath != "" {
+		if old, err := os.ReadFile(b.legacyPath); err == nil {
+			var v boardState
+			if json.Unmarshal(old, &v) == nil && v.Channel == b.channel {
+				raw = old
+				e = nil
+			}
+		}
+	}
 	if e == nil {
 		if e = json.Unmarshal(raw, &b.state); e != nil {
 			return e
@@ -112,7 +130,7 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 	if e := b.load(); e != nil {
 		return e
 	}
-	v, e := b.router.Execute(ctx, core.Request{Module: "timer", Command: "list"})
+	v, e := b.router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: map[string]string{"kind": b.kind}})
 	if e != nil {
 		return e
 	}
@@ -126,7 +144,7 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 	if b.state.ID != "" && fp == b.fingerprint && now.Sub(b.last) < time.Hour {
 		return nil
 	}
-	data := (Handler{}).listData(items, "", 0, true)["data"].(M)
+	data := (Handler{}).listData(items, b.kind, 0, true)["data"].(M)
 	data["content"] = "**Rejestr gildii — aktualizacja <t:" + strconv.FormatInt(now.Unix(), 10) + ":R>**"
 	route := "/channels/" + b.channel + "/messages"
 	if b.state.ID != "" {

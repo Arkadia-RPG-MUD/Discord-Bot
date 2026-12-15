@@ -25,7 +25,7 @@ local function tick()
 end
 function R.start()
   if R.enabled then say("Radar juz wlaczony.");return end
-  if not R.url:match("^https://[^%s]+/api/v1/map/position$") or #R.token<32 or R.token=="CHANGE_ME" then say("Ustaw adres HTTPS i indywidualny token radaru.");return end
+  if not R.url:match("^https://[^%s]+/api/v1/map/position$") or #R.token<32 or R.token=="CHANGE_ME" then say("Ustaw serwer i token przez /bot config.");return end
   local _,_,connected=getConnectionInfo()
   if not connected then say("Najpierw polacz sie z gra.");return end
   R.enabled=true;R.lastRoom=nil;R.lastSent=0;R.retryAt=0

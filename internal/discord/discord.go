@@ -56,13 +56,14 @@ type Interaction struct {
 }
 type Handler struct {
 	Board          *Board
+	MagicBoard     *Board
+	MagicChannel   string
 	Router         *core.Router
 	PublicKey      ed25519.PublicKey
 	Guild, Channel string
 	Roles          map[string]bool
 	Zone           *time.Location
 	PublicCards    bool
-	AccountAllowed func(string, string) bool
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,15 +101,6 @@ func (h Handler) authorized(i Interaction) bool {
 	if i.Guild != h.Guild || h.Guild == "" || i.Member.User.ID == "" {
 		return false
 	}
-	if h.AccountAllowed != nil {
-		module := "timer"
-		if (i.Type == 2 || i.Type == 4) && len(i.Data.Options) == 1 {
-			module = i.Data.Options[0].Name
-		}
-		if !h.AccountAllowed(i.Member.User.ID, module) {
-			return false
-		}
-	}
 	for _, role := range i.Member.Roles {
 		if h.Roles[role] {
 			return true
@@ -120,7 +112,7 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	if i.Type == 1 {
 		return M{"type": 1}
 	}
-	if !h.authorized(i) && (h.AccountAllowed != nil || !h.boardReadOnly(i)) {
+	if !h.authorized(i) && !h.boardReadOnly(i) {
 		if i.Type == 4 {
 			return M{"type": 8, "data": M{"choices": []M{}}}
 		}
@@ -300,12 +292,31 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	if cmd == "archive" {
 		return h.list(ctx, "archive", 0, false)
 	}
-	if cmd == "list" && h.Board != nil && p["kind"] == "" {
-		if url := h.Board.Link(); url != "" {
-			return msg("[Otwórz aktualny rejestr gildii](" + url + ")")
+	if cmd == "list" && h.Board != nil && (p["kind"] == "" || p["kind"] == "all" || (h.MagicBoard != nil && (p["kind"] == "key" || p["kind"] == "magic"))) {
+		links := []string{}
+		kind := p["kind"]
+		if h.MagicBoard == nil {
+			if u := h.Board.Link(); u != "" {
+				links = append(links, "[Otwórz aktualny rejestr gildii]("+u+")")
+			}
+		} else {
+			if kind != "magic" {
+				if u := h.Board.Link(); u != "" {
+					links = append(links, "[Rejestr kluczy]("+u+")")
+				}
+			}
+			if kind != "key" {
+				if u := h.MagicBoard.Link(); u != "" {
+					links = append(links, "[Rejestr magii]("+u+")")
+				}
+			}
+		}
+		if len(links) > 0 {
+			return msg(strings.Join(links, "\n"))
 		}
 		return msg("Rejestr jest inicjalizowany; sprawdź kanał i logi serwera.")
 	}
+
 	v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: cmd, Params: p, Actor: "discord/" + i.Member.User.ID})
 	if e != nil {
 		return msg(e.Error())
@@ -318,7 +329,11 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		// Interaction responses cannot be published in a different channel.
 		// With a shared board, only its worker publishes; legacy public cards
 		// are allowed only when invoked in the configured output channel.
-		return h.card(x, update, h.Board == nil && h.PublicCards && h.Channel != "" && i.Channel == h.Channel)
+		channel := h.Channel
+		if x.Kind == "magic" && h.MagicChannel != "" {
+			channel = h.MagicChannel
+		}
+		return h.card(x, update, h.Board == nil && h.PublicCards && channel != "" && i.Channel == channel)
 	case []catalog.Entry:
 		if len(x) == 0 {
 			return msg("Brak dopasowań w katalogu.")
@@ -456,12 +471,24 @@ func Register(ctx context.Context, app, guild, token string) error {
 // Everyone who can see the shared channel message may navigate its active pages;
 // mutations and all other commands still require the configured roles.
 func (h Handler) boardReadOnly(i Interaction) bool {
-	if h.Board == nil || i.Guild != h.Guild || i.Channel != h.Channel || i.Member.User.ID == "" || i.Type != 3 || i.Message.ID == "" {
-		return false
-	}
-	if h.Board.Link() != "https://discord.com/channels/"+i.Guild+"/"+i.Channel+"/"+i.Message.ID {
+	if i.Guild != h.Guild || i.Member.User.ID == "" || i.Type != 3 || i.Message.ID == "" {
 		return false
 	}
 	parts := strings.Split(i.Data.CustomID, ":")
-	return len(parts) == 5 && parts[0] == "timer" && parts[1] == "nav" && parts[2] == "all"
+	if len(parts) != 5 || parts[0] != "timer" || parts[1] != "nav" {
+		return false
+	}
+	for _, b := range []*Board{h.Board, h.MagicBoard} {
+		if b == nil {
+			continue
+		}
+		kind := b.kind
+		if kind == "" {
+			kind = "all"
+		}
+		if parts[2] == kind && b.Link() == "https://discord.com/channels/"+i.Guild+"/"+i.Channel+"/"+i.Message.ID {
+			return true
+		}
+	}
+	return false
 }

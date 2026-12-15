@@ -2,6 +2,7 @@
 package accounts
 
 import (
+	"arkadia-bot/mudlet"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,7 @@ type Token struct {
 }
 type User struct {
 	Name         string   `json:"name"`
+	Character    string   `json:"character,omitempty"`
 	Salt         string   `json:"salt"`
 	PasswordHash string   `json:"password_hash"`
 	Admin        bool     `json:"admin"`
@@ -77,6 +80,7 @@ type Store struct {
 	enabled  map[string]bool
 	secure   bool
 	slots    chan struct{}
+	Discord  *DiscordSettingsStore
 }
 type attempt struct {
 	Count int
@@ -146,9 +150,16 @@ func Open(path, admin, password string, enabled map[string]bool, secure bool) (*
 			return nil, e
 		}
 		n := 0
+		changed := false
 		for k, u := range s.users {
 			if k != strings.ToLower(u.Name) || !usernameRE.MatchString(u.Name) || len(u.Salt) != 32 || len(u.PasswordHash) != 64 {
 				return nil, errors.New("invalid accounts file")
+			}
+			if len(u.Tokens) > 1 {
+				sort.SliceStable(u.Tokens, func(i, j int) bool { return u.Tokens[i].Created.After(u.Tokens[j].Created) })
+				u.Tokens = u.Tokens[:1]
+				s.users[k] = u
+				changed = true
 			}
 			if u.Admin && !u.Disabled {
 				n++
@@ -156,6 +167,11 @@ func Open(path, admin, password string, enabled map[string]bool, secure bool) (*
 		}
 		if n == 0 {
 			return nil, errors.New("no active administrator")
+		}
+		if changed {
+			if e := s.save(s.users); e != nil {
+				return nil, e
+			}
 		}
 		return s, nil
 	}
@@ -214,6 +230,14 @@ func (s *Store) NameAllowed(name, module string) bool {
 	defer s.mu.Unlock()
 	u, ok := s.users[strings.ToLower(name)]
 	return ok && s.Can(u, module)
+}
+func (s *Store) CharacterName(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u, ok := s.users[strings.ToLower(name)]; ok && u.Character != "" {
+		return u.Character
+	}
+	return name
 }
 func (s *Store) DiscordAllowed(id, module string) bool {
 	s.mu.Lock()
@@ -409,6 +433,34 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		case "/account":
 			s.account(w, r, u, v)
 			return
+		case "/admin/discord":
+			if !u.Admin || s.Discord == nil {
+				http.NotFound(w, r)
+				return
+			}
+			s.discordPage(w, r, v)
+			return
+		case "/account/mudlet":
+			if r.Method != "GET" && r.Method != "HEAD" {
+				http.Error(w, "GET required", 405)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="ArkadiaBot.mpackage"`)
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Length", strconv.Itoa(len(mudlet.Package)))
+			if r.Method == "GET" {
+				w.Write(mudlet.Package)
+			}
+			return
+		case "/account/copy.js":
+			if r.Method != "GET" {
+				http.Error(w, "GET required", 405)
+				return
+			}
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.Write([]byte(copyJS))
+			return
 		case "/admin":
 			if !u.Admin {
 				http.NotFound(w, r)
@@ -586,8 +638,8 @@ func (s *Store) account(w http.ResponseWriter, r *http.Request, u User, v loginS
 }
 func newToken(u User, label string) (User, string, error) {
 	label = strings.TrimSpace(label)
-	if len(label) > 80 || len(u.Tokens) >= 20 {
-		return u, "", errors.New("Limit tokenow lub etykiety")
+	if len(label) > 80 || len(u.Tokens) >= 1 {
+		return u, "", errors.New("Najpierw uniewaznij obecny token (limit: 1)")
 	}
 	raw, e := random(32)
 	if e != nil {
@@ -650,7 +702,7 @@ func (s *Store) admin(w http.ResponseWriter, r *http.Request, actor User, v logi
 		switch action {
 		case "create", "access":
 			id := strings.TrimSpace(r.PostForm.Get("discord"))
-			if id != "" && !discordRE.MatchString(id) {
+			if id != "" && !validSnowflake(id) {
 				http.Error(w, "Invalid Discord ID", 400)
 				return
 			}
@@ -660,6 +712,18 @@ func (s *Store) admin(w http.ResponseWriter, r *http.Request, actor User, v logi
 					return
 				}
 			}
+			character := strings.TrimSpace(r.PostForm.Get("character"))
+			if len([]rune(character)) > 64 || strings.ContainsAny(character, "\r\n\t") {
+				http.Error(w, "Invalid character name", 400)
+				return
+			}
+			for k, x := range s.users {
+				if k != key && character != "" && strings.EqualFold(x.Character, character) {
+					http.Error(w, "Imie postaci zajete", 400)
+					return
+				}
+			}
+			u.Character = character
 			u.DiscordID = id
 			u.Modules = []string{}
 			for _, m := range Modules {

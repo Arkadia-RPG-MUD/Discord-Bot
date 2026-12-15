@@ -1,0 +1,92 @@
+-- Shared profile configuration for all modules of the ArkadiaBot package.
+-- This file is loaded after timer, radar and mob scripts.
+local B=ArkadiaBot
+if B.configAlias then pcall(killAlias,B.configAlias) end
+if B.packageHandler then pcall(killAnonymousEventHandler,B.packageHandler) end
+local file=getMudletHomeDir().."/arkadia_bot_config.json"
+local function validServer(s)
+  if type(s)~="string" then return nil end
+  s=s:gsub("/+$","")
+  -- Only a HTTPS origin, without credentials, path, query or fragment.
+  local host=s:match("^https://([A-Za-z0-9.:%-]+)$")
+  if not host or not host:match("^[A-Za-z0-9]") then return nil end
+  local name,port=host:match("^([A-Za-z0-9.%-]+):(%d+)$")
+  if not name then name=host:match("^([A-Za-z0-9.%-]+)$") end
+  if not name or (port and (tonumber(port)<1 or tonumber(port)>65535)) then return nil end
+  return s
+end
+local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
+local function say(s) echo("\n[bot] "..s.."\n") end
+local C={server="",token=""}
+local f=io.open(file,"rb")
+if f then
+  local raw=f:read("*a");f:close()
+  local ok,d=pcall(yajl.to_value,raw)
+  if ok and type(d)=="table" then C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or "" end
+end
+local function apply()
+  B.url=C.server~="" and C.server.."/api/v1/command" or ""
+  B.token=C.token~="" and C.token or "CHANGE_ME"
+  ArkadiaRadar.url=C.server~="" and C.server.."/api/v1/map/position" or ""
+  ArkadiaRadar.token=B.token
+  ArkadiaMob.url=C.server~="" and C.server.."/api/v1/mob" or ""
+  ArkadiaMob.token=B.token
+end
+local function save(nextConfig)
+  local tmp=file..".tmp"
+  local ok,raw=pcall(yajl.to_string,nextConfig);if not ok then return false end
+  local out=io.open(tmp,"wb");if not out then return false end
+  local wrote=out:write(raw);local closed=out:close()
+  if not wrote or not closed then os.remove(tmp);return false end
+  -- On Windows rename cannot replace an existing file. Preserve old config until new one exists.
+  if not os.rename(tmp,file) then
+    local backup=file..".bak";os.remove(backup)
+    if not os.rename(file,backup) then os.remove(tmp);return false end
+    if not os.rename(tmp,file) then os.rename(backup,file);os.remove(tmp);return false end
+    os.remove(backup)
+  end
+  return true
+end
+local function set(nextConfig)
+  if not save(nextConfig) then say("Blad zapisu konfiguracji.");return false end
+  -- Stop reporting to the old origin before switching credentials.
+  if ArkadiaRadar.enabled then ArkadiaRadar.stop(true) end
+  if ArkadiaMob.enabled then ArkadiaMob.command("off","") end
+  C=nextConfig;apply();return true
+end
+local oldCommand=B.command
+-- Re-loading the package recreates B.command in arkadia_bot.lua, so this is not nested.
+function B.command(module,command,raw)
+  if module~="config" then
+    if C.server=="" or C.token=="" then
+      if module=="info" and command=="version" then say("Mudlet script v"..B.version) else say("Najpierw ustaw /bot config server oraz /bot config token.") end
+      return
+    end
+    return oldCommand(module,command,raw)
+  end
+  raw=(raw or ""):match("^%s*(.-)%s*$")
+  if command=="server" then
+    local server=validServer(raw)
+    if not server then say("Podaj adres HTTPS, np. https://bot.example.org");return end
+    if server==C.server then say("Adres serwera bez zmian.");return end
+    if set({server=server,token=""}) then say("Zapisano serwer. Ustaw token poleceniem /bot config token TOKEN.") end
+  elseif command=="token" then
+    if C.server=="" then say("Najpierw ustaw adres serwera.");return end
+    if not validToken(raw) then say("Nieprawidlowy token: wymagane 64 male znaki hex.");return end
+    if set({server=C.server,token=raw}) then say("Token zapisany dla wszystkich modulow. Wlacz ponownie udostepnianie, jesli potrzebne.") end
+  elseif command=="clear" then
+    if set({server=C.server,token=""}) then say("Usunieto lokalny token.") end
+  elseif command=="status" then
+    say("Serwer: "..(C.server~="" and C.server or "nieustawiony").." | Token: "..(C.token~="" and "ustawiony" or "brak"))
+  else say("Komendy: /bot config server URL | token TOKEN | status | clear") end
+end
+apply()
+B.configAlias=tempAlias("^/bot\\s+(\\w+)\\s+(\\w+)(?:\\s+(.*))?$",function() B.command(matches[2],matches[3],matches[4] or "") end)
+B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
+  if name~="ArkadiaBot" then return end
+  ArkadiaRadar.uninstall();ArkadiaMob.uninstall()
+  for _,id in ipairs({B.doneHandler,B.errorHandler,B.packageHandler}) do pcall(killAnonymousEventHandler,id) end
+  if B.configAlias then pcall(killAlias,B.configAlias) end
+  B.configAlias=nil;B.doneHandler=nil;B.errorHandler=nil;B.packageHandler=nil
+end)
+say("Arkadia Bot v"..B.version..". /bot config status")

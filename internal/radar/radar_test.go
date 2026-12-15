@@ -96,7 +96,7 @@ func TestRadarDiagnosticRoutes(t *testing.T) {
 	s := fixture(t)
 	for _, path := range []string{"/radar", "/radar/"} {
 		w := req(s, "GET", path, "", "", true)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "Arkadia Bot v0.8.0") || strings.Contains(w.Body.String(), "__ARKADIA_VERSION__") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Arkadia Bot v0.8.1") || strings.Contains(w.Body.String(), "__ARKADIA_VERSION__") {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 		if req(s, "GET", path, "", "", false).Code != 401 {
@@ -133,5 +133,28 @@ func TestVendorAuthAndImportMap(t *testing.T) {
 	w = req(s, "GET", "/radar", "", "", true)
 	if !strings.Contains(w.Body.String(), importMap) || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sha256-") {
 		t.Fatal("importmap")
+	}
+}
+
+func TestCharacterDisplayUpdatesWithoutChangingSession(t *testing.T) {
+	s := fixture(t)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	name := "Postac"
+	s.cfg.AccountDisplay = func(login string) string {
+		if login != "Obsydian" {
+			t.Fatal(login)
+		}
+		return name
+	}
+	if w := req(s, "POST", "/api/v1/map/position", fmt.Sprintf(`{"room_id":42,"seq":%d,"active":true}`, now.UnixMilli()), secret, false); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if p := s.snapshot(); len(p) != 1 || p[0].Name != "Postac" {
+		t.Fatal(p)
+	}
+	name = "NowaPostac"
+	if p := s.snapshot(); len(p) != 1 || p[0].Name != "NowaPostac" || p[0].RoomID != 42 {
+		t.Fatal(p)
 	}
 }

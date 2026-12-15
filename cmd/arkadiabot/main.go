@@ -46,8 +46,13 @@ func main() {
 		return
 	}
 	log.Printf("Arkadia Bot %s", buildinfo.Version())
+	settings, err := accounts.OpenDiscordSettings(env("DISCORD_SETTINGS_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "discord-settings.json")), accounts.DiscordFromEnv())
+	if err != nil {
+		log.Fatal(err)
+	}
+	dc := settings.Get()
 	if len(os.Args) > 1 && os.Args[1] == "register-discord" {
-		if e := discord.Register(context.Background(), os.Getenv("DISCORD_APP_ID"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_BOT_TOKEN")); e != nil {
+		if e := discord.Register(context.Background(), os.Getenv("DISCORD_APP_ID"), dc.Guild, os.Getenv("DISCORD_BOT_TOKEN")); e != nil {
 			log.Fatal(e)
 		}
 		log.Println("Zarejestrowano /bot")
@@ -105,7 +110,7 @@ func main() {
 	router := core.New()
 	router.Register(buildinfo.Service{})
 	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
-	var board *discord.Board
+	var board, magicBoard *discord.Board
 	var radarService *radar.Service
 	mux := http.NewServeMux()
 	radarEnabled, e := strconv.ParseBool(strings.ToLower(strings.TrimSpace(env("RADAR_ENABLED", "false"))))
@@ -120,6 +125,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	accountStore.Discord = settings
 	if mobEnabled {
 		ms, err := mobs.Open(env("MOB_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "mobs.json")))
 		if err != nil {
@@ -137,7 +143,7 @@ func main() {
 		if err != nil {
 			log.Fatal("RADAR_MAP_AUTO_UPDATE: expected true or false")
 		}
-		rs, err := radar.Open(radar.Config{AccountMode: true, AccountActive: accountStore.NameAllowed, MapFile: env("RADAR_MAP_FILE", "data/map_master3.dat"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, VendorDir: env("RADAR_VENDOR_DIR", "vendor/radar")})
+		rs, err := radar.Open(radar.Config{AccountMode: true, AccountActive: accountStore.NameAllowed, AccountDisplay: accountStore.CharacterName, MapFile: env("RADAR_MAP_FILE", "data/map_master3.dat"), PlayersFile: env("RADAR_PLAYERS_FILE", "data/radar-players.json"), ViewerUser: env("RADAR_VIEW_USER", "radar"), ViewerPassword: os.Getenv("RADAR_VIEW_PASSWORD"), AdminUser: env("WEB_USER", "admin"), AdminPassword: pass, TTL: time.Duration(ttl) * time.Second, AutoUpdate: auto, VendorDir: env("RADAR_VENDOR_DIR", "vendor/radar")})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -169,27 +175,39 @@ func main() {
 			log.Fatal("invalid DISCORD_PUBLIC_KEY")
 		}
 		roles := map[string]bool{}
-		for _, r := range strings.Split(os.Getenv("DISCORD_ROLE_IDS"), ",") {
+		for _, r := range strings.Split(dc.Roles, ",") {
 			if r = strings.TrimSpace(r); r != "" {
 				roles[r] = true
 			}
 		}
-		g := os.Getenv("DISCORD_GUILD_ID")
-		ch := os.Getenv("DISCORD_CHANNEL_ID")
-		public := os.Getenv("DISCORD_PUBLIC_CARDS") == "true"
-		if len(roles) == 0 || g == "" || (public && ch == "") {
-			log.Fatal("Discord requires guild, role IDs; public cards require a channel")
+		g := dc.Guild
+		ch := dc.KeyChannel
+		public := dc.PublicCards
+		if len(roles) == 0 || g == "" {
+			log.Print("Discord commands denied until guild and roles are configured in /admin/discord")
 		}
-		if env("DISCORD_BOARD_ENABLED", "false") == "true" {
-			if ch == "" || os.Getenv("DISCORD_BOT_TOKEN") == "" {
-				log.Fatal("Discord board requires channel and token")
+		if public && ch == "" {
+			log.Print("Discord public cards inactive: configure output channel in /admin/discord")
+		}
+		boardEnabled := env("DISCORD_BOARD_ENABLED", "false") == "true"
+		if boardEnabled && (ch == "" || g == "" || os.Getenv("DISCORD_BOT_TOKEN") == "") {
+			log.Print("Discord boards inactive: configure guild, channels and bot token")
+			boardEnabled = false
+		}
+		if boardEnabled {
+			base := env("DISCORD_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".discord-board.json")
+			if dc.MagicChannel != "" {
+				board = discord.NewKindBoard(router, g, ch, os.Getenv("DISCORD_BOT_TOKEN"), base, "key")
+				magicBoard = discord.NewKindBoard(router, g, dc.MagicChannel, os.Getenv("DISCORD_BOT_TOKEN"), base, "magic")
+			} else {
+				board = discord.NewKindBoard(router, g, ch, os.Getenv("DISCORD_BOT_TOKEN"), base, "")
 			}
-			board = discord.NewBoard(router, g, ch, os.Getenv("DISCORD_BOT_TOKEN"), env("DISCORD_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".discord-board.json"))
+			log.Printf("Discord boards: keys=%s magic=%s", ch, dc.MagicChannel)
 		}
-		mux.Handle("/discord/interactions", discord.Handler{Board: board, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, AccountAllowed: accountStore.DiscordAllowed, Zone: zone, PublicCards: public})
+		mux.Handle("/discord/interactions", discord.Handler{Board: board, MagicBoard: magicBoard, MagicChannel: dc.MagicChannel, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
 	}
 	var reminders *discord.ReminderWorker
-	if ch := strings.TrimSpace(os.Getenv("DISCORD_REMINDER_CHANNEL_ID")); ch != "" && env("REMINDER_ENABLED", "true") == "true" {
+	if ch := dc.ReminderChannel; ch != "" && env("REMINDER_ENABLED", "true") == "true" {
 		if n, e := strconv.ParseUint(ch, 10, 64); e != nil || n == 0 || os.Getenv("DISCORD_BOT_TOKEN") == "" {
 			log.Fatal("Reminders require a valid DISCORD_REMINDER_CHANNEL_ID and DISCORD_BOT_TOKEN")
 		}
@@ -223,6 +241,9 @@ func main() {
 	}
 	if board != nil {
 		go board.Run(ctx)
+	}
+	if magicBoard != nil {
+		go magicBoard.Run(ctx)
 	}
 	if reminders != nil {
 		go reminders.Run(ctx)

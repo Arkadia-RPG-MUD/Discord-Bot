@@ -1,8 +1,64 @@
-# Arkadia Bot — framework gildii v0.8.0
+# Arkadia Bot — framework gildii v0.8.1
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
 
-## v0.8.0 — konta, uprawnienia i Mob Tracker (zmiana wymagająca migracji)
+## v0.8.1 — postacie, konfiguracja Discorda i wspólny pakiet Mudleta
+
+**Ta sekcja ma pierwszeństwo przed historycznymi instrukcjami v0.8.0 i starszymi.**
+
+### Konta i tokeny
+
+- Administrator w `/admin` może ustawić imię postaci (opcjonalne, unikalne bez rozróżniania wielkości liter) oraz Discord User ID. Radar identyfikuje sesję po koncie, lecz wyświetla przypisaną postać; jeśli nie ma imienia, pokazuje login. Zmiana imienia pojawia się w następnym odświeżeniu Radaru.
+- Jeden aktywny token na konto, wspólny dla wszystkich przydzielonych modułów. W `/account` generuj, kopiuj i unieważniaj token. Administrator ma te same operacje dla kont użytkowników. Sekret jest wyświetlany tylko przy generowaniu, a na serwerze pozostaje hash. Aby wygenerować nowy token, najpierw unieważnij stary. Przy pierwszym odczycie bazy ze starszej wersji, dla każdego konta z wieloma tokenami zachowujemy najnowszy według `created`; pozostałe są unieważniane. Przed aktualizacją zrób kopię kont. Token jedyny lub najnowszy nie zmienia się.
+- Discord User ID pozostaje opcjonalną informacją powiązaną z kontem, ale **Discord nie wymaga konta WWW**. Autoryzacja Discorda jest niezależna: serwer + przynajmniej jedna rola. Nawet zablokowanie konta WWW nie odbiera uprawnień wynikających z roli Discorda — należy usunąć rolę. Token API nie zyskuje dostępu z ról Discorda.
+
+### Konfiguracja Discorda
+
+`/admin/discord` — ustawienia dostępne tylko administratorowi. Formularz ma kontrolę CSRF; ID są ciągami cyfr, nie liczbami JavaScript (snowflakes). Po pierwszym zapisie `DISCORD_SETTINGS_FILE` (domyślnie `discord-settings.json` obok `DATA_FILE`) ma pierwszeństwo przed wartościami z `.env`. Aplikacja nie zapisuje `.env`. Zmiany zaczynają obowiązywać po `sudo systemctl restart arkadiabot`. Jeśli zmieniono ID serwera, zarejestruj komendy `./arkadiabot register-discord` z załadowanym `.env`. Rejestrator również czyta zapisane ustawienia. Sekrety i ustawienia globalne `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_BOARD_ENABLED` i harmonogram przypomnień nadal w `.env`.
+
+Przykład inicjalizacji `.env` dla WKS (jeśli nie zapisano jeszcze konfiguracji przez WWW):
+
+```ini
+DISCORD_GUILD_ID=1307064927025893436
+DISCORD_ROLE_IDS=1308433936711553085,1580976246643499243,1307778041501450240,1307782886900109403,1307784690580848660
+DISCORD_CHANNEL_ID=1307065250084028487,1307065380782735370
+DISCORD_PUBLIC_CARDS=true
+DISCORD_REMINDER_CHANNEL_ID=1307064927529467976
+DISCORD_BOARD_ENABLED=true
+# DISCORD_SETTINGS_FILE=data/discord-settings.json
+```
+
+Przy dwóch kanałach publikujemy osobne rejestry: klucze i magia. Każdy zachowuje jeden identyfikator wiadomości, przyciski i sortowanie, aktualizuje się co godzinę i po zmianie. Polecenia działają na dowolnym kanale skonfigurowanego serwera; `/bot timer list` zwraca prywatne linki do rejestrów. Z jednym kanałem zachowana jest wcześniejsza zbiorcza tabela. `DISCORD_PUBLIC_CARDS` ma znaczenie dla pojedynczych kart tylko w trybie bez rejestru; rejestry zawsze są widoczne dla osób posiadających dostęp do kanału. Publiczne przypomnienia są osobno. Odpowiednie uprawnienia `View Channel`, `Send Messages`, `Embed Links` i na kanale przypomnień `Mention @everyone, @here, and All Roles` muszą być przydzielone w Discordzie.
+
+Pliki stanu rejestrów: `<DISCORD_BOARD_STATE>.<channel-id>.json`. Pierwszy start przejmuje istniejący Message ID z poprzedniego pliku, jeżeli kanał jest zgodny. Nie usuwamy automatycznie wiadomości z dawnych kanałów; usuń nieaktualne tabele ręcznie, jeśli zmieniono kanał. Stan przypomnień zachowuje historię wysłanych progów także po zmianie kanału.
+
+### Instalacja Mudleta
+
+1. Wyłącz stare ręcznie zainstalowane skrypty Arkadia Bot/Radar/Mob Tracker oraz ich alias `/bot` (nie wyłączaj bazowych skryptów Arkadii). Zachowaj prywatny plik wizyt. Usuń poprzedni pakiet ArkadiaBot przed instalacją nowego.
+2. Pobierz `ArkadiaBot.mpackage` z `/account` (przycisk pobrania) lub katalogu `mudlet/` i zainstaluj przez **Package Manager → Install**. Jeden pakiet zawiera Timer, Radar, Mob Tracker, komendy i konfigurację. Nie trzeba edytować Lua.
+3. W lokalnym oknie poleceń Mudleta, w podanej kolejności:
+
+```text
+/bot config server https://ADRES_SERWERA.com
+/bot config token TOKEN
+/bot config status
+/bot info version
+/bot timer list
+/bot map on
+/bot mob on
+```
+
+Konfiguracja zapisuje się lokalnie w `arkadia_bot_config.json` w katalogu profilu Mudleta. Nie udostępniaj tego pliku ani historii poleceń z tokenem. Skrypt nie wyświetla tokenu w odpowiedzi. Zmiana adresu serwera usuwa zapisany token (aby nie przekazać go innemu hostowi) i zatrzymuje udostępnianie; skonfiguruj token ponownie, a potem włącz Radar/Mob. `/bot config clear` usuwa lokalny token; nie unieważnia go na serwerze. Własne wizyty Mob pozostają w `arkadia_mob_visits.lua`. Pakiet nie zawiera sekretów. Ustawienia są zachowane po przeinstalowaniu pakietu.
+
+Pakiet jest osadzony w binarce Go; Python 3 jest potrzebny wyłącznie do jego regeneracji przez dewelopera po zmianie skryptów: `python3 scripts/build-mudlet-package.py`. Gotowy pakiet w repozytorium wystarcza do kompilacji i instalacji.
+
+### Wdrożenie
+
+Zrób prywatną kopię `.env` i `data/`, w szczególności `accounts.json`, `timers.json`, `keys.json` i stanów Discorda. Zastosuj patch z v0.8.0. Jeżeli w `.env` masz już dwa kanały, formularz odziedziczy je przy pierwszym uruchomieniu. Wykonaj `go test -race ./...`, `go vet ./...` i `make build OUTPUT=arkadiabot.new`; zatrzymaj usługę, podmień binarkę i uruchom. Zaloguj się, sprawdź `/admin/discord` i przypisz imiona postaci. Po zapisie ustawień zrestartuj usługę. Nie trzeba ponownie pobierać renderera DAT ani rejestrować komend przy niezmienionym Guild ID. Testy lokalne obejmują mock Discord API, dostęp do panelu, migrację tokenów, nazwę na Radarze, konfigurację Lua i składnię pakietu. Import do rzeczywistego Mudleta i publikację na działającym Discordzie sprawdź po wdrożeniu.
+
+---
+
+## v0.8.0 — konta, uprawnienia i Mob Tracker (historyczna instrukcja migracji)
 
 **Przeczytaj przed wdrożeniem.** W wersji 0.8.0 uwierzytelnianie WWW i API jest wspólne dla wszystkich modułów. Poniższe starsze instrukcje dotyczące `API_TOKEN`, `RADAR_VIEW_USER`, `RADAR_VIEW_PASSWORD`, `RADAR_PLAYERS_FILE` i HTTP Basic Auth są historyczne i nie obowiązują w nowej wersji. Nie usuwaj istniejących danych timerów, kluczy, mapy, stanu wiadomości i przypomnień.
 

@@ -61,9 +61,12 @@ func TestAccounts(t *testing.T) {
 	}
 	admin := login("admin", "admin-password-1234")
 	ac := csrf("/admin", admin)
-	w := do("POST", "/admin", admin, url.Values{"csrf": {ac}, "action": {"create"}, "name": {"Alice"}, "password": {"alice-password-1234"}, "mob": {"on"}, "discord": {"123456789012345678"}}, "")
+	w := do("POST", "/admin", admin, url.Values{"csrf": {ac}, "action": {"create"}, "name": {"Alice"}, "password": {"alice-password-1234"}, "mob": {"on"}, "character": {"Postac"}, "discord": {"123456789012345678"}}, "")
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
+	}
+	if s.CharacterName("alice") != "Postac" {
+		t.Fatal("character save")
 	}
 	alice := login("alice", "alice-password-1234")
 	w = do("GET", "/", alice, nil, "")
@@ -74,6 +77,9 @@ func TestAccounts(t *testing.T) {
 		if w = do("GET", p, alice, nil, ""); w.Code != 404 {
 			t.Fatalf("%s: %d", p, w.Code)
 		}
+	}
+	if w = do("GET", "/account/mudlet", alice, nil, ""); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "PK") {
+		t.Fatal("package", w.Code)
 	}
 	if w = do("GET", "/mobs", alice, nil, ""); w.Code != 200 {
 		t.Fatal(w.Code)

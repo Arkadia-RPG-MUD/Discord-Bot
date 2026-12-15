@@ -1,4 +1,4 @@
--- Arkadia Bot Mob Tracker v0.8.0. Install outside the Arkadia package.
+-- Arkadia Bot Mob Tracker v0.8.1. Install outside the Arkadia package.
 -- Configure URL/token in this script or reuse ArkadiaBot's personal token.
 -- Disable the old tracker script to avoid duplicate aliases and highlights.
 if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
@@ -113,4 +113,4 @@ alias("^/mob(?:\\s+(.*))?$",function() M.command("list",matches[2] or "") end)
 alias("^/mob_(on|off|sync|reset|import)$",function() M.command(matches[2],"") end)
 alias("^/mob_mapa (on|off)$",function() M.command("map",matches[2]) end)
 function M.uninstall() stop(true);for _,id in ipairs(M.handlers) do killAnonymousEventHandler(id) end;for _,id in ipairs(M.aliases) do killAlias(id) end end
-say("Mob Tracker v0.8.0. /mob_on - wlacz; /mob - lista.")
+say("Mob Tracker v0.8.1. /mob_on - wlacz; /mob - lista.")

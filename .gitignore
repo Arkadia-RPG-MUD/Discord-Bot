@@ -9,3 +9,5 @@
 
 /vendor/radar/
 /vendor/.radar.*/
+
+/.publish-mudlet.lock

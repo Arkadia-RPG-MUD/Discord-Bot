@@ -6,7 +6,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 import re
 import sys
 root = Path(__file__).resolve().parent.parent
-files = ['arkadia_bot.lua','arkadia_radar.lua','arkadia_mob.lua','arkadia_config.lua']
+files = ['arkadia_bot.lua','arkadia_radar.lua','arkadia_mob.lua','arkadia_updater.lua','arkadia_config.lua']
 # One script, sequential initialization; do/end isolates locals of each module.
 code = '\n'.join('do\n'+(root/'mudlet'/f).read_text()+'\nend\n' for f in files)
 package = ET.Element('MudletPackage', version='1.001')

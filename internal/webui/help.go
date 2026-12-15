@@ -15,7 +15,12 @@ func mudletHelp(target string, can func(string) bool) (string, bool) {
 		{"info", `Pomoc i wersja:
 /bot help
 /bot info help
-/bot info version`},
+/bot info version
+/bot update help
+/bot update check
+/bot update now
+/bot update status
+/bot update on|off`},
 		{"timer", `Timer - klucze i magia:
 /bot timer help
 /bot timer list [key|magic]

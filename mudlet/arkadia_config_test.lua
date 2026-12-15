@@ -24,16 +24,16 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled)) end;return d
+ if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update)) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
- for _,k in ipairs({"mob_enabled","mob_map","radar_enabled"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
  return d
 end}
 local function loadPackage()
  if arg[2] then dofile(arg[2]);return end
- for _,f in ipairs({'arkadia_bot','arkadia_radar','arkadia_mob','arkadia_config'}) do dofile('mudlet/'..f..'.lua') end
+ for _,f in ipairs({'arkadia_bot','arkadia_radar','arkadia_mob','arkadia_updater','arkadia_config'}) do dofile('mudlet/'..f..'.lua') end
 end
 local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
 -- Simulate the legacy tracker (its real script registers exactly these collections).
@@ -138,3 +138,9 @@ fire('sysDisconnectionEvent');fire('sysConnectionEvent');fire('gmcp.objects.nums
 local ng=#gets;fire('sysPostHttpDone',posts[#posts].url,{modules={'timer'}})
 assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled and #gets==ng)
 print('Auto-start, saved ON/OFF/map, reconnect, initial sync and permission gating PASS')
+
+-- Updater preference is separate from network checks, persisted across reloads.
+B.command('update','off');assert(B.updater.auto==false)
+loadPackage();assert(B.updater.auto==false)
+B.command('update','on');loadPackage();assert(B.updater.auto==true)
+print('Updater auto preference persists PASS')

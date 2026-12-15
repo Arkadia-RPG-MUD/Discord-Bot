@@ -1,6 +1,16 @@
-# Arkadia Bot — framework gildii v0.8.6
+# Arkadia Bot — framework gildii v0.9.0
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.0 — automatyczne aktualizacje Mudleta (GitHub Releases, wariant B)
+
+- Pierwsza instalacja v0.9.0 musi byc reczna (v0.8.6 nie posiada updatera). Otworz Package Manager, usun stara paczke, zainstaluj `ArkadiaBot.mpackage` z Release v0.9.0. Nie usuwaj plikow `arkadia_bot_config.json` ani `arkadia_mob_visits.lua`.
+- Przy `sysLoadEvent` (tylko nowe otwarcie profilu, nie `resetProfile()`), updater domyslnie sprawdza najnowszy stabilny Release i automatycznie instaluje nowsza wersje. Brak timerow okresowego odpytywania GitHuba; polaczenie z gra/GMCP nie uruchamia aktualizacji. Pierwsza instalacja w juz otwartym profilu nie sprawdza wydania automatycznie.
+- `/bot update` lub `/bot update now`: sprawdz i zainstaluj nowsza wersje. `/bot update check`: tylko sprawdz. `/bot update status`: lokalna wersja, ostatnio sprawdzona wersja i stan; bez zapytania. `/bot update on|off`: zapamietaj auto-update w konfiguracji profilu (dotyczy kolejnych otwarc profilu). `/bot update help`: pomoc lokalna, takze bez tokenu.
+- Updater pobiera `VERSION` z `releases/latest/download`, a pakiet i `SHA256SUMS` z konkretnego tagu. Weryfikuje semver i SHA-256, nie instaluje starszych wersji. Przed usunieciem dzialajacego pakietu pobiera i weryfikuje takze poprzednia wersje z jej tagu; brak ktoregos pliku przerywa aktualizacje bez usuwania pakietu. W razie bledu instalacji probuje przywrocic poprzedni pakiet; przy nieudanym przywroceniu zachowuje jego plik i podaje lokalna sciezke. Nie wysyla tokenu API do GitHuba. SHA-256 sprawdza integralnosc, nie jest niezaleznym podpisem wydawcy.
+- Wymagany aktualny Mudlet (zalecany 4.20+), `bit32` lub `bit` i LuaFileSystem (standardowe biblioteki Mudleta). Konfiguracja, lokalne wizyty i preferencje modulow sa poza paczka. Updater nie zmienia backendu, wymaga zachowania zgodnosci API kolejnych wydan. Testy Lua symuluja funkcje instalacji Mudleta; instalacja w prawdziwym kliencie wymaga testu.
+- Publikacja: `./scripts/publish-mudlet.sh` (wariant B) tworzy commit i tag v0.9.0 w `Arkadia-RPG-MUD/arkadia-bot-mudlet`, GitHub Actions publikuje Release. Poprawiony workflow zawiera `workflow_dispatch` i uzupelnianie brakujacych assetow bez nadpisywania istniejacych. Jezeli push tagu nie uruchomi workflow, uruchom go recznie na masterze z `tag=v0.9.0`. Sprawdz, czy Release posiada wszystkie trzy assety: `VERSION`, `SHA256SUMS`, `ArkadiaBot.mpackage`.
+- Test rzeczywistej aktualizacji: zainstaluj v0.9.0 z opublikowanego Release, nastepnie opublikuj kolejne wydanie (np. v0.9.1) i otworz ponownie profil lub wykonaj `/bot update now`. Samo przejscie z v0.8.6 do v0.9.0 nie moze byc automatyczne. Backend v0.9.0 ma ten sam kontrakt API co v0.8.6; warto wdrozyc go, aby wersje, pomoc i paczka osadzona w WWW byly spojne.
 
 ## v0.8.6 — domyslne podswietlanie mobow
 

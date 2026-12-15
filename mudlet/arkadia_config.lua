@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false}
+local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,7 +29,7 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
-    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
   end
 end
 local function apply()
@@ -40,6 +40,7 @@ local function apply()
   ArkadiaMob.url=C.server~="" and C.server.."/api/v1/mob" or ""
   ArkadiaMob.token=B.token
   ArkadiaMob.mapOn=C.mob_map
+  B.updater.auto=C.auto_update
 end
 local function save(nextConfig)
   local tmp=file..".tmp"
@@ -94,10 +95,19 @@ local function preference(key,value)
 end
 local oldCommand=B.command
 -- Re-loading the package recreates B.command in arkadia_bot.lua, so this is not nested.
-local configHelp = "Konfiguracja:\n/bot config server URL\n/bot config token TOKEN\n/bot config status\n/bot config clear\n/bot config help\n/bot info version"
+local configHelp = "Konfiguracja:\n/bot config server URL\n/bot config token TOKEN\n/bot config status\n/bot config clear\n/bot config help\n/bot info version\n/bot update help"
 function B.command(module,command,raw)
   module=(module or "help"):lower()
   command=(command or ""):lower()
+  if module=="update" then
+    if command=="on" or command=="off" then
+      if preference("auto_update",command=="on") then
+        B.updater.auto=C.auto_update
+        say("Automatyczne aktualizacje: "..(C.auto_update and "ON" or "OFF"))
+      end
+    else B.updater.command(command) end
+    return
+  end
   if module=="config" and command=="help" then say(configHelp);return end
   if module=="help" or command=="help" then
     local target=module=="help" and "" or module
@@ -193,6 +203,7 @@ event("sysPostHttpDone",function(_,url,body)
 end)
 event("sysPostHttpError",function(_,_,url) if pending and url==pending then cancelCheck();retryAt=getEpoch()+30;say("Nie udalo sie sprawdzic dostepu do konta.") end end)
 function B.uninstall()
+  if B.updater then B.updater.stop() end
   cancelCheck()
   for _,id in pairs(B.lifecycleHandlers or {}) do pcall(killAnonymousEventHandler,id) end
   B.lifecycleHandlers={}
@@ -214,7 +225,7 @@ B.configAlias=tempAlias("^/bot(?:\\s+(.*))?\\s*$",function()
   local module,rest=raw:match("^(%S+)%s*(.*)$")
   if not module or module=="help" then B.command("help","","");return end
   local command,args=rest:match("^(%S+)%s*(.*)$")
-  B.command(module,command or "help",args or "")
+  B.command(module,command or (module=="update" and "now" or "help"),args or "")
 end)
 B.shortAliases.radar=tempAlias("^/radar(?:\\s+(.*))?$",function()
   local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
@@ -228,7 +239,7 @@ B.shortAliases.mob=tempAlias("^/mob(?:\\s+(.*))?$",function()
   else B.command("mob","list",raw) end
 end)
 B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
-  if name=="ArkadiaBot" then B.uninstall() end
+  if name=="ArkadiaBot" or name=="ArkadiaBot.mpackage" then B.uninstall() end
 end)
 say("Arkadia Bot v"..B.version..". /bot help")
 

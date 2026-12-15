@@ -79,9 +79,26 @@ else
   fi
   g symbolic-ref HEAD "refs/heads/$BRANCH"
 fi
-# Reject reusing a released version, even if its package contents changed.
+# Normally reject reusing a version. CI retries may accept an existing tag only
+# when its immutable package contents, version and checksum match this source.
 if g show-ref --verify --quiet "refs/tags/$TAG"; then
-  die "Tag $TAG already exists. Bump ArkadiaBot.version; never overwrite a release."
+  [[ ${MUDLET_ALLOW_EXISTING:-0} == 1 ]] || die "Tag $TAG already exists. Bump ArkadiaBot.version; never overwrite a release."
+  [[ $(g ls-remote --tags origin "refs/tags/$TAG" | cut -f1) == "$(g rev-parse "refs/tags/$TAG")" ]] || die "Existing tag is not the remote tag."
+  g merge-base --is-ancestor "refs/tags/$TAG^{commit}" "$remote_branch" || die "Existing tag is not on distribution branch."
+  mkdir -p "$work/existing"
+  for file in "$ASSET" VERSION SHA256SUMS; do g show "refs/tags/$TAG:$file" > "$work/existing/$file"; done
+  cmp -- "$work/VERSION" "$work/existing/VERSION" || die "Existing tag has a different VERSION."
+  [[ $(cat "$work/existing/SHA256SUMS") == "$(cd "$work/existing" && sha256sum "$ASSET")" ]] || die "Existing tag checksum differs."
+  python3 - "$work/$ASSET" "$work/existing/$ASSET" <<'PYZIP'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2]) as b:
+    names = ['ArkadiaBot.xml', 'config.lua']
+    assert sorted(a.namelist()) == sorted(b.namelist()) == names
+    assert all(a.read(n) == b.read(n) for n in names), 'Existing package differs from current source; do not overwrite'
+PYZIP
+  echo "Distribution tag $TAG already contains this version. No duplicate publication."
+  echo "Check existing Release: https://github.com/$REPO/releases/tag/$TAG"
+  exit 0
 fi
 # A remote check also catches tags not present in the local checkout.
 remote_tag=$(g ls-remote --tags origin "refs/tags/$TAG")

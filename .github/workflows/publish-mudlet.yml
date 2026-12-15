@@ -1,22 +1,25 @@
-name: Publish Mudlet distribution
+name: Publish Arkadia Bot and Mudlet releases
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: read
-
-concurrency:
-  group: publish-arkadia-bot-mudlet
-  cancel-in-progress: false
+  contents: write
 
 jobs:
   publish:
+    if: github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
+    concurrency:
+      group: publish-arkadia-bot-mudlet
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       MUDLET_REMOTE: https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet.git
       MUDLET_BRANCH: master
@@ -27,29 +30,54 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate source version and ref
+      - name: Resolve release version and ref
+        id: release
         shell: bash
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 scripts/resolve-release.py
+      - name: Set up Go
+        if: steps.release.outputs.publish == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build release assets
+        if: steps.release.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_DIR: ${{ runner.temp }}/arkadia-source-release
         run: |
           set -Eeuo pipefail
-          version=$(python3 - <<'PY'
-          import re
-          from pathlib import Path
-          versions = re.findall(r'^ArkadiaBot\.version\s*=\s*"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"\s*$', Path('mudlet/arkadia_bot.lua').read_text(), re.M)
-          if len(versions) != 1:
-              raise SystemExit('Missing or ambiguous Lua version')
-          print(versions[0])
+          mkdir -p "$RELEASE_DIR"
+          python3 scripts/build-mudlet-package.py "$RELEASE_DIR/ArkadiaBot.mpackage"
+          # The embedded package must contain exactly the source being released.
+          python3 - "$RELEASE_DIR/ArkadiaBot.mpackage" mudlet/ArkadiaBot.mpackage <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as generated, zipfile.ZipFile(sys.argv[2]) as committed:
+              names = ['ArkadiaBot.xml', 'config.lua']
+              assert sorted(generated.namelist()) == sorted(committed.namelist()) == names
+              assert all(generated.read(n) == committed.read(n) for n in names), 'Rebuild and commit mudlet/ArkadiaBot.mpackage'
           PY
-          )
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            [[ "$GITHUB_REF" == "refs/tags/v$version" ]] || { echo 'Source tag must match ArkadiaBot.version' >&2; exit 1; }
-            git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH" || { echo 'Release commit must belong to default branch history' >&2; exit 1; }
-          else
-            [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo 'Manual publication is allowed only from the default branch' >&2; exit 1; }
-          fi
-          echo "Publishing client v$version"
+          go test ./...
+          node internal/ui/ui_test.cjs
+          python3 scripts/test-release.py
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RELEASE_DIR/arkadiabot-linux-amd64" ./cmd/arkadiabot
+          "$RELEASE_DIR/arkadiabot-linux-amd64" --version
+          printf '%s\n' "$VERSION" > "$RELEASE_DIR/VERSION"
+          (cd "$RELEASE_DIR" && sha256sum arkadiabot-linux-amd64 ArkadiaBot.mpackage VERSION > SHA256SUMS)
+      - name: Tag and publish Arkadia Bot release
+        if: steps.release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+          RELEASE_DIR: ${{ runner.temp }}/arkadia-source-release
+        run: bash scripts/publish-source-release.sh
       - name: Create scoped GitHub App token
+        if: steps.release.outputs.publish == 'true'
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
@@ -59,18 +87,19 @@ jobs:
           repositories: arkadia-bot-mudlet
           permission-contents: write
           permission-workflows: write
-      - name: Build and publish package and tag
+      - name: Build and publish Mudlet package and tag
+        if: steps.release.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           MUDLET_RELEASE_DIR: ${{ runner.temp }}/arkadia-bot-mudlet
+          MUDLET_ALLOW_EXISTING: '1'
         run: |
           set -Eeuo pipefail
-          # Configure a credential helper; no token in Git URLs or repository files.
           gh auth setup-git --hostname github.com
           bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
           git config --global user.name "${APP_SLUG}[bot]"
           git config --global user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
           bash scripts/publish-mudlet.sh
-          echo 'Distribution tag pushed. The destination release workflow publishes the assets.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Source Release published. Check the separate distribution Release workflow after a new tag push.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.9.3
+# Arkadia Bot — framework gildii v0.9.4
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.4 — automatyczny Release i prawdziwe wykrywanie zmian WWW
+
+- Push wersji na domyślną gałąź (`main` lub `master`) uruchamia `.github/workflows/publish-mudlet.yml` (nazwa: Publish Arkadia Bot and Mudlet releases). Numer wersji jest odczytywany z Go i Lua; muszą być identyczne. Tag zostaje automatycznie utworzony po udanych testach. Kolejny commit z tym samym numerem nie tworzy ani nie nadpisuje wydania. Nie ma automatycznego zwiększania wersji przy każdym commicie.
+- Release w `arkadia-bot` zawiera `arkadiabot-linux-amd64`, `ArkadiaBot.mpackage`, `VERSION`, `SHA256SUMS` i standardowe archiwum kodu GitHuba. Workflow publikuje następnie paczkę do `arkadia-bot-mudlet` dotychczasową GitHub App. Tag utworzony z `GITHUB_TOKEN` nie uruchamia ponownie workflow; nie potrzeba drugiego tokenu dla źródła. GITHUB_TOKEN musi mieć dostęp Contents: write, a dotychczasowa aplikacja zachowuje uprawnienia do repozytorium dystrybucyjnego.
+- Gdy tag istnieje i wskazuje ten sam commit, ponowienie joba sprawdza istniejące pliki i nie nadpisuje ich. Jeżeli publikacja Mudleta zakończyła się błędem już po utworzeniu tagu dystrybucyjnego, ponów jego workflow Release z odpowiednim tagiem (w repo dystrybucyjnym). Nie przesuwaj opublikowanych tagów.
+- Podczas kolejnej zmiany wersji można użyć `python3 scripts/bump-version.py patch` (lub `minor`, `major`, `0.9.5`), co aktualizuje Go, Lua i osadzoną paczkę. Potem standardowy commit i `git push origin main` wystarczy. Na tej wersji nie uruchamiaj `git tag` ręcznie.
+- WWW: ostrzeżenie o niezapisanych zmianach pojawia się tylko po rzeczywistej zmianie edytowalnego pola w innym formularzu. Zdarzenia autouzupełniania poza polem, zmiany przywrócone do wartości początkowej i anulowane formularze nie wywołują ostrzeżenia. Potwierdzenia operacji destrukcyjnych pozostają niezależne.
+- Testy: `node internal/ui/ui_test.cjs`, `python3 scripts/test-release.py` oraz `go test ./...`.
 
 ## v0.9.3 — zapis formularzy WWW (404)
 

@@ -4,22 +4,36 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (e.g. v0.8.6)'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: mudlet-release-${{ github.ref }}
+  group: mudlet-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Validate release tag
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
       - name: Checkout tagged package
         uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - name: Verify release artifacts
         shell: bash
@@ -27,7 +41,7 @@ jobs:
           set -Eeuo pipefail
           version=$(cat VERSION)
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          [[ "$RELEASE_TAG" == "v$version" ]]
           [[ $(cat SHA256SUMS) == "$(sha256sum ArkadiaBot.mpackage)" ]]
           sha256sum --check SHA256SUMS
           python3 - "$version" <<'PY'
@@ -49,17 +63,26 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          # Do not overwrite a published Release. A failed draft upload can be retried.
-          if state=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$state" == true ]]; then
-              gh release upload "$GITHUB_REF_NAME" ArkadiaBot.mpackage VERSION SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
-              gh release edit "$GITHUB_REF_NAME" --draft=false --repo "$GITHUB_REPOSITORY"
-            else
-              echo 'Release already published; no changes made.'
-            fi
-          else
-            gh release create "$GITHUB_REF_NAME" ArkadiaBot.mpackage VERSION SHA256SUMS \
-              --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "ArkadiaBot $GITHUB_REF_NAME" \
-              --notes "Arkadia Bot Mudlet client $GITHUB_REF_NAME."
+          # Create a draft if necessary; also repair an existing incomplete release.
+          repo="$GITHUB_REPOSITORY"
+          tag="$RELEASE_TAG"
+          if ! state=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft); then
+            gh release create "$tag" --repo "$repo" --verify-tag --draft \
+              --title "ArkadiaBot $tag" --notes "Arkadia Bot Mudlet client $tag."
+            state=true
           fi
+          assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          for file in ArkadiaBot.mpackage VERSION SHA256SUMS; do
+            if grep -Fxq "$file" <<< "$assets"; then
+              gh release download "$tag" --repo "$repo" --pattern "$file" --dir "$tmp"
+              cmp -- "$file" "$tmp/$file" || { echo "Existing asset differs: $file" >&2; exit 1; }
+            else
+              gh release upload "$tag" "$file" --repo "$repo"
+            fi
+          done
+          if [[ "$state" == true ]]; then
+            gh release edit "$tag" --draft=false --repo "$repo"
+          fi
+          gh release view "$tag" --repo "$repo" --json assets,url

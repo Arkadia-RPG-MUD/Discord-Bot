@@ -83,7 +83,7 @@ func TestPositionLifecycle(t *testing.T) {
 }
 func TestReadAuth(t *testing.T) {
 	s := fixture(t)
-	for _, path := range []string{"/radar", "/radar/radar.js", "/radar/radar.css", "/api/v1/map/players"} {
+	for _, path := range []string{"/radar", "/radar/radar.js", "/radar/radar.css", "/radar/menu.css", "/api/v1/map/players"} {
 		if req(s, "GET", path, "", secret, false).Code != 401 || req(s, "GET", path, "", "", true).Code != 200 {
 			t.Fatal(path)
 		}
@@ -98,7 +98,7 @@ func TestRadarDiagnosticRoutes(t *testing.T) {
 	s := fixture(t)
 	for _, path := range []string{"/radar", "/radar/"} {
 		w := req(s, "GET", path, "", "", true)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "Arkadia Bot "+buildinfo.Version()) || strings.Contains(w.Body.String(), "__ARKADIA_VERSION__") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), buildinfo.Version()) || !strings.Contains(w.Body.String(), `href="/radar" aria-current="page"`) || strings.Contains(w.Body.String(), "__ARKADIA_MENU__") {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 		if req(s, "GET", path, "", "", false).Code != 401 {

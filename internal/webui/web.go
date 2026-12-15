@@ -2,7 +2,6 @@ package webui
 
 import (
 	"arkadia-bot/internal/accounts"
-	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
@@ -32,6 +31,7 @@ type Handler struct {
 func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 func (h Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("/ui/ui.css", ui.Asset)
+	m.HandleFunc("/ui/menu.css", ui.Asset)
 	m.HandleFunc("/ui/ui.js", ui.Asset)
 	m.HandleFunc("/api/v1/command", h.api)
 	if h.Accounts != nil {
@@ -239,8 +239,12 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 	}
 	t := template.Must(template.New("page").Funcs(template.FuncMap{"date": func(t time.Time) string { return t.In(h.Zone).Format("2006-01-02 15:04") }, "exact": func(t time.Time) string { return t.In(h.Zone).Format(time.RFC3339) }, "join": func(a []string) string { return strings.Join(a, ", ") }}).Parse(page))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	menu := ui.Menu(r)
+	if h.Accounts == nil {
+		menu = ui.Menu(r, ui.Navigation{Legacy: true, Timer: true, Radar: h.RadarEnabled})
+	}
 	_ = t.Execute(w, struct {
-		Guild, Error, Version string
+		Guild, Error          string
 		Items                 []timer.View
 		Edit                  *timer.View
 		View                  string
@@ -250,5 +254,6 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 		RadarEnabled          bool
 		Base, CSRF            string
 		AccountMode           bool
-	}{h.Guild, errText, buildinfo.Version(), v.([]timer.View), edit, view, keys, keyEdit, keyByName, h.RadarEnabled && (h.Accounts == nil || h.Accounts.Can(principal, "map")), base, accounts.CSRF(r), h.Accounts != nil})
+		Menu                  template.HTML
+	}{h.Guild, errText, v.([]timer.View), edit, view, keys, keyEdit, keyByName, h.RadarEnabled && (h.Accounts == nil || h.Accounts.Can(principal, "map")), base, accounts.CSRF(r), h.Accounts != nil, menu})
 }

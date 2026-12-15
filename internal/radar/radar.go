@@ -3,7 +3,7 @@ package radar
 
 import (
 	"arkadia-bot/internal/accounts"
-	"arkadia-bot/internal/buildinfo"
+	"arkadia-bot/internal/ui"
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
@@ -153,6 +153,7 @@ func (s *Service) Register(m *http.ServeMux) {
 	m.HandleFunc("/radar/admin/update", s.updateHTTP)
 	m.HandleFunc("/api/v1/map/status", s.web)
 	m.HandleFunc("/radar/radar.css", s.web)
+	m.HandleFunc("/radar/menu.css", s.web)
 	m.HandleFunc("/api/v1/map/position", s.position)
 	m.HandleFunc("/api/v1/map/players", s.web)
 	m.HandleFunc("/radar/map_master3.dat", s.web)
@@ -269,20 +270,28 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/radar", "/radar/", "/radar/admin":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		html := strings.ReplaceAll(string(page), "__ARKADIA_VERSION__", buildinfo.Version())
-		html = strings.ReplaceAll(html, "__IMPORT_MAP__", importMap)
-		updateHidden, linkHidden := "hidden", ""
+		html := strings.ReplaceAll(string(page), "__IMPORT_MAP__", importMap)
+		updateHidden := "hidden"
+		title := "Radar Arkadii"
+		if r.URL.Path == "/radar/admin" {
+			title = "Zarządzanie mapą"
+		}
 		if admin {
-			updateHidden, linkHidden = "", "hidden"
-		} else if s.cfg.AccountMode {
-			linkHidden = "hidden"
+			updateHidden = ""
 		}
 		html = strings.ReplaceAll(html, "__UPDATE_HIDDEN__", updateHidden)
-		html = strings.ReplaceAll(html, "__ADMIN_LINK_HIDDEN__", linkHidden)
+		html = strings.ReplaceAll(html, "__RADAR_TITLE__", title)
+		menu := ui.Menu(r)
+		if !s.cfg.AccountMode {
+			menu = ui.Menu(r, ui.Navigation{Legacy: true, Timer: true, Radar: true, MapAdmin: true})
+		}
+		html = strings.ReplaceAll(html, "__ARKADIA_MENU__", string(menu))
 		w.Write([]byte(html))
 	case "/radar/radar.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Write(script)
+	case "/radar/menu.css":
+		ui.Asset(w, r)
 	case "/radar/radar.css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write(style)

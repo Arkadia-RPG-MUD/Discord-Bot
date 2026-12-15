@@ -1,6 +1,14 @@
-# Arkadia Bot — framework gildii v0.9.4
+# Arkadia Bot — framework gildii v0.9.5
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.5 — spójne menu WWW
+
+- Jedno menu dla strony startowej, konta, timerów (aktywne wpisy, archiwum, katalog kluczy), Radaru, Mob Trackera i wszystkich stron administracyjnych.
+- Menu jest renderowane na serwerze na podstawie bieżącej sesji i uprawnień; nie zawiera linków niedostępnych dla danego użytkownika. Osobny wiersz administracji jest widoczny wyłącznie dla administratora. Konfiguracja Discorda i zarządzanie mapą/mobami pojawiają się tylko, gdy odpowiednia funkcja jest dostępna.
+- Aktywny ekran jest wyróżniony; nazwa konta, postać, wersja, dostęp do konta i bezpieczne wylogowanie są zawsze w tym samym miejscu. Menu zawija się na mniejszych ekranach, bez osobnego skryptu.
+- Wspólny komponent: `internal/ui/navigation.go` i `internal/ui/menu.css`. Nawigacja timerów po widokach pozostaje lokalna. Formularze aktualizowane przez JS odświeżają także menu.
+- Brak migracji danych i zmian API; numer Mudleta podniesiono tylko dla zachowania wspólnej wersji wydania. Publikacja po pushu na domyślną gałąź bez ręcznego tagowania (jak w v0.9.4).
 
 ## v0.9.4 — automatyczny Release i prawdziwe wykrywanie zmian WWW
 

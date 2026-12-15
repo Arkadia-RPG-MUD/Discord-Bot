@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"arkadia-bot/internal/ui"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +24,9 @@ func TestAccounts(t *testing.T) {
 			t.Fatal("missing principal")
 		}
 		w.Write([]byte(u.Name))
+		if r.Method == "GET" {
+			w.Write([]byte(ui.Menu(r)))
+		}
 	}))
 	do := func(method, path string, c *http.Cookie, form url.Values, token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://example.test"+path, strings.NewReader(form.Encode()))
@@ -72,6 +76,24 @@ func TestAccounts(t *testing.T) {
 	w = do("GET", "/", alice, nil, "")
 	if !strings.Contains(w.Body.String(), "Mob Tracker") || strings.Contains(w.Body.String(), "Radar") || strings.Contains(w.Body.String(), "Timer") || strings.Contains(w.Body.String(), "Administracja") {
 		t.Fatal(w.Body)
+	}
+	// Every authenticated page uses navigation derived from the same permissions.
+	for _, p := range []string{"/", "/account", "/mobs"} {
+		page := do("GET", p, alice, nil, "").Body.String()
+		if !strings.Contains(page, `href="`+p+`" aria-current="page"`) || !strings.Contains(page, `action="/logout"`) || !strings.Contains(page, "Postac") {
+			t.Fatalf("missing common menu on %s: %s", p, page)
+		}
+		for _, hidden := range []string{"/timer", "/radar", "/admin", "/admin/mobs", "/admin/discord", "/radar/admin"} {
+			if strings.Contains(page, `href="`+hidden+`"`) {
+				t.Fatalf("unexpected menu link %s on %s", hidden, p)
+			}
+		}
+	}
+	for _, p := range []string{"/", "/account", "/timer", "/mobs", "/radar", "/admin", "/admin/mobs", "/radar/admin"} {
+		page := do("GET", p, admin, nil, "").Body.String()
+		if !strings.Contains(page, `href="`+p+`" aria-current="page"`) || !strings.Contains(page, `href="/radar/admin"`) || strings.Contains(page, `href="/admin/discord"`) {
+			t.Fatalf("incorrect admin menu on %s: %s", p, page)
+		}
 	}
 	for _, p := range []string{"/timer", "/radar", "/admin", "/admin/mobs", "/radar/vendor/test.js", "/api/v1/map/players"} {
 		if w = do("GET", p, alice, nil, ""); w.Code != 404 {

@@ -1,0 +1,78 @@
+/* Shared navigation; intentionally scoped so the Radar renderer keeps its layout. */
+.app-menu {
+  --menu-bg: #19222e;
+  --menu-line: #354253;
+  --menu-ink: #eef3f9;
+  --menu-muted: #a9b8cb;
+  --menu-accent: #f2c56e;
+  font: 15px/1.5 system-ui, sans-serif;
+  color: var(--menu-ink);
+  background: var(--menu-bg);
+  border: 1px solid var(--menu-line);
+  border-radius: 12px;
+  margin: 0 0 24px;
+  overflow: hidden;
+  min-width: 0;
+}
+.app-menu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 14px 18px;
+}
+.app-brand, .app-session, .app-links, .app-admin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+.app-brand { gap: 10px; }
+.app-brand strong { font-size: 19px; letter-spacing: -.025em; color: var(--menu-accent); }
+.app-menu small { color: var(--menu-muted); font-size: 12px; }
+.app-session { gap: 8px; justify-content: flex-end; max-width: 100%; }
+.app-identity { display: grid; min-width: 0; max-width: 100%; margin-right: 8px; overflow-wrap: anywhere; }
+.app-identity strong { font-size: 13px; }
+.app-menu form { margin: 0; }
+.app-menu .app-account, .app-menu .app-logout, .app-menu .app-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 14px/1.3 system-ui, sans-serif;
+  padding: 9px 13px;
+  min-height: 42px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--menu-ink);
+  text-decoration: none;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.app-menu .app-logout { color: var(--menu-muted); border-color: var(--menu-line); }
+.app-menu .app-links { gap: 5px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--menu-line); }
+.app-menu .app-admin { gap: 8px; padding: 7px 12px; border-top: 1px solid var(--menu-line); background: #141d28; }
+.app-admin-label { font-size: 12px; color: var(--menu-muted); font-weight: 650; padding: 6px; }
+.app-menu .app-admin .app-links { border: 0; padding: 0; flex: 1 1 240px; }
+.app-menu .app-account:hover, .app-menu .app-logout:hover, .app-menu .app-links a:hover { background: #283647; color: var(--menu-ink); filter: none; }
+.app-menu a[aria-current="page"], .app-menu a[aria-current="page"]:hover {
+  background: var(--menu-accent);
+  color: #171a20;
+  border-color: var(--menu-accent);
+}
+.app-menu a:focus-visible, .app-menu button:focus-visible { outline: 2px solid var(--menu-accent); outline-offset: -2px; }
+.module-nav { gap: 6px; }
+.radar-menu-shell { max-width: 1440px; margin: auto; padding: clamp(14px, 3vw, 34px) clamp(14px, 3vw, 34px) 0; }
+.radar-menu-shell .app-menu { margin-bottom: 12px; }
+@media (max-width: 760px) {
+  .app-menu-top { padding: 12px; gap: 10px; }
+  .app-session { width: 100%; justify-content: flex-start; }
+  .app-identity { flex: 1 1 100%; }
+  .app-menu .app-links { padding: 7px; }
+  .app-menu .app-links a { flex: 1 1 auto; }
+  .app-menu .app-admin { padding: 7px; gap: 2px; }
+  .app-menu .app-admin .app-links { flex-basis: 100%; }
+  .radar-menu-shell { padding: 12px 12px 0; }
+}

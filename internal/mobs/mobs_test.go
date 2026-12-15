@@ -91,6 +91,12 @@ func TestSharedMobs(t *testing.T) {
 	if strings.Contains(string(b), "last_visit") || strings.Contains(string(b), "admin") {
 		t.Fatal("private data persisted")
 	}
+	for _, path := range []string{"/mobs", "/admin/mobs"} {
+		w = req("GET", path, "", false)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `href="`+path+`" aria-current="page"`) || !strings.Contains(w.Body.String(), `class="app-menu"`) || strings.Contains(w.Body.String(), `href="/radar"`) {
+			t.Fatal("mob navigation", path, w.Code, w.Body)
+		}
+	}
 	w = req("GET", "/admin/mobs", "", false)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "wiwerna") {
 		t.Fatal(w.Code, w.Body)

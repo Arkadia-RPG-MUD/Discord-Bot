@@ -292,7 +292,7 @@ func (s *Store) cookie(w http.ResponseWriter, value string, age int) {
 }
 func (s *Store) login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
-		s.render(w, "Logowanie", loginHTML, nil)
+		s.render(w, r, "Logowanie", loginHTML, nil)
 		return
 	}
 	if !parse(w, r) {
@@ -383,7 +383,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		p := r.URL.Path
 		w.Header().Set("Cache-Control", "no-store")
 		switch p {
-		case "/ui/ui.css", "/ui/ui.js":
+		case "/ui/ui.css", "/ui/ui.js", "/ui/menu.css":
 			ui.Asset(w, r)
 			return
 		case "/healthz", "/version", "/discord/interactions":
@@ -422,6 +422,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		r = withUser(r, u)
+		r = s.withNavigation(r, u, v)
 		switch p {
 		case "/logout":
 			if !parse(w, r) || !checkCSRF(w, r, v) {
@@ -516,6 +517,14 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+func (s *Store) withNavigation(r *http.Request, u User, v loginSession) *http.Request {
+	return ui.WithNavigation(r, ui.Navigation{
+		Name: u.Name, Character: u.Character, CSRF: v.CSRF,
+		Timer: s.Can(u, "timer"), Radar: s.Can(u, "map"), Mob: s.Can(u, "mob"),
+		Admin: u.Admin, Discord: u.Admin && s.Discord != nil,
+	})
+}
+
 func CSRF(r *http.Request) string { v, _ := r.Context().Value(csrfKey{}).(string); return v }
 
 type csrfKey struct{}
@@ -570,11 +579,9 @@ func (s *Store) home(w http.ResponseWriter, r *http.Request, u User, v loginSess
 		http.Error(w, "GET required", 405)
 		return
 	}
-	s.render(w, "Arkadia Bot", homeHTML, struct {
-		User    User
+	s.render(w, r, "Arkadia Bot", homeHTML, struct {
 		Modules []string
-		CSRF    string
-	}{u, s.visible(u), v.CSRF})
+	}{s.visible(u)})
 }
 func (s *Store) account(w http.ResponseWriter, r *http.Request, u User, v loginSession) {
 	var secret, msg string
@@ -635,7 +642,7 @@ func (s *Store) account(w http.ResponseWriter, r *http.Request, u User, v loginS
 		http.Error(w, "GET required", 405)
 		return
 	}
-	s.render(w, "Moje konto", accountHTML, struct {
+	s.render(w, r, "Moje konto", accountHTML, struct {
 		User                  User
 		CSRF, Secret, Message string
 	}{u, v.CSRF, secret, msg})
@@ -782,9 +789,9 @@ func (s *Store) admin(w http.ResponseWriter, r *http.Request, actor User, v logi
 		users = append(users, u)
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].Name < users[j].Name })
-	s.render(w, "Administracja", adminHTML, struct {
+	r = s.withNavigation(r, s.users[strings.ToLower(actor.Name)], v)
+	s.render(w, r, "Użytkownicy", adminHTML, struct {
 		Users                 []User
 		CSRF, Secret, Message string
-		Mob                   bool
-	}{users, v.CSRF, secret, msg, s.enabled["mob"]})
+	}{users, v.CSRF, secret, msg})
 }

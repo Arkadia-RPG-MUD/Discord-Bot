@@ -9,6 +9,9 @@ import (
 //go:embed ui.css
 var css []byte
 
+//go:embed menu.css
+var menuCSS []byte
+
 //go:embed ui.js
 var js []byte
 
@@ -26,6 +29,9 @@ func Asset(w http.ResponseWriter, r *http.Request) {
 	case "/ui/ui.css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		b = css
+	case "/ui/menu.css", "/radar/menu.css":
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		b = menuCSS
 	case "/ui/ui.js":
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		b = js

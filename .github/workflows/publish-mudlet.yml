@@ -1,0 +1,76 @@
+name: Publish Mudlet distribution
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-arkadia-bot-mudlet
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MUDLET_REMOTE: https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet.git
+      MUDLET_BRANCH: master
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate source version and ref
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -Eeuo pipefail
+          version=$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+          versions = re.findall(r'^ArkadiaBot\.version\s*=\s*"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"\s*$', Path('mudlet/arkadia_bot.lua').read_text(), re.M)
+          if len(versions) != 1:
+              raise SystemExit('Missing or ambiguous Lua version')
+          print(versions[0])
+          PY
+          )
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/v$version" ]] || { echo 'Source tag must match ArkadiaBot.version' >&2; exit 1; }
+            git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH" || { echo 'Release commit must belong to default branch history' >&2; exit 1; }
+          else
+            [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo 'Manual publication is allowed only from the default branch' >&2; exit 1; }
+          fi
+          echo "Publishing client v$version"
+      - name: Create scoped GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.MUDLET_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MUDLET_APP_PRIVATE_KEY }}
+          owner: Arkadia-RPG-MUD
+          repositories: arkadia-bot-mudlet
+          permission-contents: write
+          permission-workflows: write
+      - name: Build and publish package and tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          MUDLET_RELEASE_DIR: ${{ runner.temp }}/arkadia-bot-mudlet
+        run: |
+          set -Eeuo pipefail
+          # Configure a credential helper; no token in Git URLs or repository files.
+          gh auth setup-git --hostname github.com
+          bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config --global user.name "${APP_SLUG}[bot]"
+          git config --global user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          bash scripts/publish-mudlet.sh
+          echo 'Distribution tag pushed. The destination release workflow publishes the assets.' >> "$GITHUB_STEP_SUMMARY"

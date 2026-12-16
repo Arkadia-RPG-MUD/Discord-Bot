@@ -1,6 +1,16 @@
-# Arkadia Bot — framework gildii v0.9.7
+# Arkadia Bot — framework gildii v0.9.8
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.8 — diagnostyka Mudleta i konfiguracja konta
+
+- Po instalacji lub wczytaniu profilu bez konfiguracji paczka wskazuje nastepny krok: `/bot config server https://ADRES_SERWERA.com`, pobranie osobistego tokenu w WWW → Moje konto i `/bot config token TOKEN`.
+- Po ustawieniu tokenu wykonywany jest test serwera i konta niezaleznie od polaczenia z gra. `/bot config test` ponawia test recznie; `/bot config status` wyswietla adres, stan tokenu (bez jego tresci) i ostatni wynik. Poprawna odpowiedz zawiera wersje backendu, login i tylko przydzielone moduly. Autostart modulu nadal wymaga gotowej lokacji w grze.
+- Literowki nie sa wysylane na serwer. `/bot updat` wskazuje `/bot update`. Brak dostepu, odrzucony token, nieznany endpoint, DNS, TLS, timeout, proxy 502/504 i przerwy serwisu maja osobne komunikaty oraz bezpiecznie skrocony szczegol transportu.
+- Mudlet wysyla naglowek `X-Arkadia-Errors: json-v1`, aby czytelna tresc bledu walidacji/konfliktu (400/409) po autoryzacji mogla dotrzec w JSON (`error`, `code`, `http_status`) przez zdarzenie HTTP Done. Nie oznacza to wykonania operacji. Bez tego naglowka zachowane sa poprzednie statusy HTTP. Bledy autoryzacji i transportu nadal uzywaja rzeczywistych statusow.
+- Timer identyfikuje kazde zadanie i ignoruje spoznione odpowiedzi; Radar, Mob Tracker i updater przedstawiaja szczegoly bledu zamiast ogolnych komunikatow. Komunikaty diagnostyczne sa ASCII i maskuja token.
+- Zaktualizuj backend i pakiet do tej samej wersji; ze starszym backendem nadal dzialaja podstawowe komunikaty transportu, ale nie wszystkie szczegoly JSON.
+- Kod zrodlowy bez paczki binarnej. Release Mudleta powstaje w repozytorium dystrybucyjnym zgodnie z v0.9.7.
 
 ## v0.9.7 — wydania Mudleta bez binariów w Git
 

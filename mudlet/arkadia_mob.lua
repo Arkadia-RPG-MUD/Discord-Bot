@@ -12,7 +12,7 @@ local function key(kind,room) return norm(kind)..":"..tostring(room) end
 local function room() return amap and amap.curr and tonumber(amap.curr.id) end
 local function connected() local _,_,ok=getConnectionInfo();return ok==true end
 local function region(id) local ok,a=pcall(getRoomArea,id);if not ok or not a then return "" end;local o,n=pcall(getRoomAreaName,a);return o and tostring(n or "") or "" end
-local function auth() return {Authorization="Bearer "..M.token,["Content-Type"]="application/json"} end
+local function auth() return {Authorization="Bearer "..M.token,["Content-Type"]="application/json",["X-Arkadia-Errors"]="json-v1"} end
 local function serialURL(path,query) M.serial=M.serial+1;return M.url..path.."?"..(query or "").."&request="..tostring(M.serial).."-"..tostring(getEpoch()) end
 local function save() local ok=pcall(table.save,M.file,M.visits);if not ok then say("Blad zapisu lokalnych wizyt.") end end
 local function load() local f=io.open(M.file,"r");if f then f:close();local v={};if pcall(table.load,M.file,v) then M.visits=v end end end
@@ -21,15 +21,33 @@ local function touch(id,ts) local changed=false;for _,l in ipairs(M.locations) d
 local function clearHighlights() for id in pairs(M.highlighted) do pcall(unHighlightRoom,id) end;M.highlighted={};if updateMap then pcall(updateMap) end end
 local function highlight() clearHighlights();if not M.mapOn then return end;for _,l in ipairs(M.locations) do local id=tonumber(l.room_id);if id and not M.highlighted[id] then local ok=pcall(highlightRoom,id,180,80,255,180,80,255,1,255,255);if ok then M.highlighted[id]=true end end end;if updateMap then pcall(updateMap) end end
 local function match(desc) local n=norm(desc);for _,r in ipairs(M.rules) do if r.mode=="exact" and r.pattern==n then return r.kind end end;for w in n:gmatch("[^%s%p]+") do for _,r in ipairs(M.rules) do if r.mode=="word" and r.pattern==w then return r.kind end end end end
+local function httpError(message)
+ if ArkadiaBot and ArkadiaBot.httpError then return ArkadiaBot.httpError(message) end
+ return "Blad HTTP."
+end
+local function applicationError(data)
+ return ArkadiaBot and ArkadiaBot.applicationError and ArkadiaBot.applicationError(data) or nil
+end
+local function requestError(ok,ret,err)
+ if not ok then return httpError(ret) end
+ if ret==false or (ret==nil and err~=nil) then return httpError(err or "Mudlet odrzucil zadanie.") end
+end
+local function reportError(operation,reason)
+ local detail=operation..": "..reason
+ if M.lastErrorText~=detail or not M.lastError or getEpoch()-M.lastError>=30 then
+  say(detail);M.lastError=getEpoch();M.lastErrorText=detail
+ end
+end
 local function refresh() end
 local function flush()
  if not M.enabled or not M.revision or M.pendingPost then return end
  local report=table.remove(M.queue,1);if not report then return end
  if report.revision~=M.revision then return flush() end
  local url=serialURL("/observe","");M.pendingPost={url=url,report=report}
- local ok,ret=pcall(postHTTP,yajl.to_string(report),url,auth())
- if not ok or ret==false then M.pendingPost=nil;M.present={};M.queue={};M.revision=nil;refresh();return end
- M.postTimeout=tempTimer(15,function() M.pendingPost=nil;M.postTimeout=nil;M.present={};M.queue={};M.revision=nil;refresh() end)
+ local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(report),url,auth()) end)
+ local failure=requestError(ok,ret,err)
+ if failure then reportError("Zapis obserwacji",failure);M.pendingPost=nil;M.present={};M.queue={};M.revision=nil;return end
+ M.postTimeout=tempTimer(15,function() M.pendingPost=nil;M.postTimeout=nil;M.present={};M.queue={};M.revision=nil;reportError("Zapis obserwacji","Limit czasu odpowiedzi API (15 s). Katalog zostanie odswiezony.");refresh() end)
 end
 local function scan()
  M.scanTimer=nil
@@ -62,7 +80,7 @@ end
 local function pageRequest(section,offset)
  local s=M.sync;if not s then return end
  s.section=section;s.url=serialURL("/state","section="..section.."&offset="..offset)
- local ok,ret=pcall(getHTTP,s.url,auth());if not ok or ret==false then M.sync=nil;M.revision=nil;say("Blad pobrania katalogu.");return end
+ local ok,ret,err=pcall(getHTTP,s.url,auth());local failure=requestError(ok,ret,err);if failure then M.sync=nil;M.revision=nil;M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure);return end
  M.syncTimeout=tempTimer(20,function() M.sync=nil;M.revision=nil;M.syncTimeout=nil;M.rules={};M.locations={};clearHighlights();say("Limit czasu pobrania katalogu.") end)
 end
 refresh=function(verbose)
@@ -107,15 +125,20 @@ local function event(name,fn) M.handlers[#M.handlers+1]=registerAnonymousEventHa
 event("amapNewLocation",function(_,id) if not M.enabled then return end;M.current=tonumber(id) or room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};if M.scanTimer then killTimer(M.scanTimer);M.scanTimer=nil end;if M.current then touch(M.current) end end)
 event("gmcp.objects.nums",function() if M.enabled then M.current=room();M.awaiting=false;schedule() end end)
 event("gmcp_parsing_finished",function() if M.enabled and not M.awaiting then schedule() end end)
-event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);if not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();say("Nieprawidlowa odpowiedz katalogu.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
-event("sysGetHttpError",function(_,_,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();say("Brak dostepu lub blad polaczenia z katalogiem.") end end)
-event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);if ok and type(d)=="table" and d.added~=nil then if type(d.added)=="number" and d.added>0 then
+event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure or "Nieprawidlowa odpowiedz API (oczekiwano JSON katalogu). Sprawdz serwer.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
+event("sysGetHttpError",function(_,message,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",httpError(message)) end end)
+event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.added)~="number" then
+ reportError("Zapis obserwacji",failure or "Nieprawidlowa odpowiedz API.");M.present={};M.queue={};M.revision=nil
+ if failure and d.code=="refresh_configuration" then refresh() end
+ return
+ end
+ if ok and type(d)=="table" and d.added~=nil then if type(d.added)=="number" and d.added>0 then
  if type(d.added_locations)=="table" and #d.added_locations>0 then
   for _,l in ipairs(d.added_locations) do say("Dodano moba: "..text(l.kind).." | ID: "..tostring(l.room_id).." | "..text(l.region)) end
  else say("Dodano lokacje mobow: "..d.added.." | ID: "..p.report.room_id) end
  refresh()
  end;flush();schedule() end end)
-event("sysPostHttpError",function(_,_,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.present={};M.queue={};M.revision=nil;refresh() end end)
+event("sysPostHttpError",function(_,message,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.present={};M.queue={};M.revision=nil;local detail,status=httpError(message);reportError("Zapis obserwacji",detail);if status==409 then refresh() end end end)
 for _,name in ipairs({"sysDisconnectionEvent","sysConnectionEvent","sysExitEvent"}) do event(name,function() stop(true) end) end
 -- Only the shared /bot alias is installed by arkadia_config.lua.
 function M.uninstall()

@@ -49,6 +49,8 @@ local unrelatedEvent=registerAnonymousEventHandler("someOtherEvent",function()en
 if arg[3] then dofile(arg[3]) end
 loadPackage()
 assert(ArkadiaMob.mapOn, "Fresh profile should enable mob highlights")
+assert(table.concat(output):find("Nastepny krok: /bot config server",1,true))
+assert(table.concat(output):find("/bot config token TOKEN",1,true))
 assert(mob_tracker==nil and not old.config.auto_add_enabled and old.cleared)
 assert(not aliases[legacyAlias] and not events[legacyEvent] and not timers[legacyTimer])
 local function checkAliases()
@@ -62,6 +64,13 @@ local function runAlias(id,raw)
 end
 checkAliases();local eventCount=count(events)
 local B=ArkadiaBot;local token=string.rep('a',64)
+local function deliver(name,...)
+ local ids={};for id,e in pairs(events) do if e[1]==name and type(e[2])=="function" then ids[#ids+1]=id end end
+ table.sort(ids);for _,id in ipairs(ids) do if events[id] then events[id][2](name,...) end end
+end
+local beforeTypo=#posts
+runAlias(B.configAlias,"/bot updat")
+assert(#posts==beforeTypo and output[#output]:find("Czy chodzilo o /bot update?",1,true))
 local n=#posts;runAlias(B.configAlias,'/bot help');assert(#posts==n and output[#output]:find('/bot config server',1,true))
 
 B.command('config','token',token);assert(B.token=='CHANGE_ME')
@@ -69,7 +78,13 @@ B.command('config','server','http://bad.test');assert(B.url=='')
 B.command('config','server','https://server.example.test/');assert(B.url=='https://server.example.test/api/v1/command')
 B.command('config','token',token);assert(B.token==token and ArkadiaMob.token==token and ArkadiaRadar.token==token)
 assert(ArkadiaMob.url=='https://server.example.test/api/v1/mob' and ArkadiaRadar.url=='https://server.example.test/api/v1/map/position')
-runAlias(B.configAlias,'/bot timer list');assert(#posts==1 and posts[1].headers.Authorization=='Bearer '..token)
+assert(#posts==1 and posts[1].data.command=="modules")
+deliver("sysPostHttpError","Error transferring - server replied with status code 401",posts[1].url)
+assert(output[#output]:find("HTTP 401",1,true))
+B.command("config","test","");assert(#posts==2 and posts[2].data.command=="modules")
+deliver("sysPostHttpDone",posts[2].url,{modules={"timer","mob","map"},version="v0.9.8",account="player"})
+assert(output[#output]:find("Test serwera i tokenu: OK",1,true) and output[#output]:find("Konto: player",1,true))
+runAlias(B.configAlias,'/bot timer list');assert(#posts==3 and posts[3].headers.Authorization=='Bearer '..token)
 local function checkHelp(id,raw,target)
  local n=#posts;runAlias(id,raw);assert(#posts==n+1)
  local d=posts[#posts].data;assert(d.module=="info" and d.command=="help" and d.params.module==target)

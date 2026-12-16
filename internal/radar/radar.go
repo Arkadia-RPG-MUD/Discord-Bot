@@ -3,6 +3,7 @@ package radar
 
 import (
 	"arkadia-bot/internal/accounts"
+	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/ui"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -193,12 +194,16 @@ func (s *Service) position(w http.ResponseWriter, r *http.Request) {
 	d.DisallowUnknownFields()
 	var u update
 	if d.Decode(&u) != nil || d.Decode(new(any)) != io.EOF || u.Active == nil || u.Seq <= 0 || u.Seq > 9007199254740991 {
-		http.Error(w, "invalid position", 400)
+		if !core.WriteDiagnostic(w, r, 400, "invalid_position", "Nieprawidlowy format raportu pozycji.") {
+			http.Error(w, "invalid position", 400)
+		}
 		return
 	}
 	now := s.now().UTC() // bound timestamp to prevent delayed requests from resurrecting an old position.
 	if u.Seq < now.Add(-2*time.Minute).UnixMilli() || u.Seq > now.Add(2*time.Minute).UnixMilli() {
-		http.Error(w, "clock difference or old update", 400)
+		if !core.WriteDiagnostic(w, r, 400, "clock_difference", "Roznica czasu klienta i serwera przekracza 2 minuty lub raport jest opozniony. Sprawdz zegar systemowy.") {
+			http.Error(w, "clock difference or old update", 400)
+		}
 		return
 	}
 	s.mu.Lock()
@@ -211,7 +216,9 @@ func (s *Service) position(w http.ResponseWriter, r *http.Request) {
 	next := session{Seq: u.Seq}
 	if *u.Active {
 		if u.RoomID <= 0 || u.RoomID > 2147483647 {
-			http.Error(w, "invalid room id", 400)
+			if !core.WriteDiagnostic(w, r, 400, "invalid_room_id", "Nieprawidlowe ID lokacji Radaru.") {
+				http.Error(w, "invalid room id", 400)
+			}
 			return
 		}
 		// Binary map is decoded in the viewer; unknown IDs are shown as unmapped.

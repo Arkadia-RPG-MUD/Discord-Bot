@@ -26,6 +26,7 @@ function getPath() return false end
 yajl={to_string=function(x)return x end,to_value=function(x)return x end}
 amap={curr={id=10}}
 gmcp={objects={nums={1}}};ateam={objs={[1]={desc="wielka wiwerna"}}}
+dofile("mudlet/arkadia_bot.lua")
 dofile("mudlet/arkadia_mob.lua")
 local M=ArkadiaMob;M.url="https://example.test/api/v1/mob";M.token=string.rep("a",64)
 M.start();assert(#gets==1)
@@ -54,4 +55,10 @@ handlers["gmcp.objects.nums"]();runScan();assert(#posts==2 and posts[2].data.roo
 amap.curr.id=12;handlers.amapNewLocation(nil,12);handlers["gmcp.objects.nums"]();runScan();assert(#posts==2 and #M.queue==1)
 handlers.sysPostHttpDone(nil,posts[2].url,{added=0});assert(#posts==3 and posts[3].data.room_id==12)
 handlers.sysDisconnectionEvent();assert(not M.enabled and #M.locations==0)
+M.start()
+handlers.sysGetHttpError(nil,"HTTP 403 Forbidden",gets[#gets])
+assert(table.concat(messages):find("Synchronizacja katalogu: HTTP 403",1,true))
+M.command("sync","")
+handlers.sysGetHttpDone(nil,gets[#gets],{error="Katalog zmienil sie",code="refresh_configuration",http_status=409})
+assert(table.concat(messages):find("refresh_configuration",1,true))
 print("Mob Lua mock OK")

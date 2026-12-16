@@ -3,6 +3,7 @@ package mobs
 
 import (
 	"arkadia-bot/internal/accounts"
+	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/ui"
 	"encoding/json"
 	"errors"
@@ -125,7 +126,9 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 			err = nil
 		}
 		if err != nil || offset < 0 {
-			http.Error(w, "invalid offset", 400)
+			if !core.WriteDiagnostic(w, r, 400, "invalid_offset", "Nieprawidlowy offset katalogu.") {
+				http.Error(w, "invalid offset", 400)
+			}
 			return
 		}
 		section := r.URL.Query().Get("section")
@@ -143,11 +146,15 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 				items = append(items, x)
 			}
 		default:
-			http.Error(w, "invalid section", 400)
+			if !core.WriteDiagnostic(w, r, 400, "invalid_section", "Nieprawidlowa sekcja katalogu.") {
+				http.Error(w, "invalid section", 400)
+			}
 			return
 		}
 		if offset > len(items) {
-			http.Error(w, "refresh configuration", 409)
+			if !core.WriteDiagnostic(w, r, 409, "refresh_configuration", "Katalog zmienil sie na serwerze. Wymagana ponowna synchronizacja.") {
+				http.Error(w, "refresh configuration", 409)
+			}
 			return
 		}
 		result := []any{}
@@ -180,13 +187,17 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	d.DisallowUnknownFields()
 	if d.Decode(&q) != nil || d.Decode(new(any)) != io.EOF || !validRoom(q.RoomID) || !validText(q.Region, 150) || len(q.Descriptions) == 0 || len(q.Descriptions) > 50 {
-		http.Error(w, "invalid observation", 400)
+		if !core.WriteDiagnostic(w, r, 400, "invalid_observation", "Nieprawidlowy raport obserwacji (lokacja, opis lub format).") {
+			http.Error(w, "invalid observation", 400)
+		}
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if q.Revision != s.state.Revision {
-		http.Error(w, "refresh configuration", 409)
+		if !core.WriteDiagnostic(w, r, 409, "refresh_configuration", "Katalog zmienil sie na serwerze. Wymagana ponowna synchronizacja.") {
+			http.Error(w, "refresh configuration", 409)
+		}
 		return
 	}
 	n := s.state
@@ -194,7 +205,9 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 	added := []Location{}
 	for _, desc := range q.Descriptions {
 		if !validText(desc, 300) {
-			http.Error(w, "invalid description", 400)
+			if !core.WriteDiagnostic(w, r, 400, "invalid_description", "Opis moba przekracza limit lub zawiera niedozwolone znaki.") {
+				http.Error(w, "invalid description", 400)
+			}
 			return
 		}
 		kind := Match(n.Rules, desc)
@@ -210,7 +223,9 @@ func (s *Service) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if !found {
 			if len(n.Locations) >= 50000 {
-				http.Error(w, "location limit", 400)
+				if !core.WriteDiagnostic(w, r, 400, "location_limit", "Osiagnieto limit 50000 lokacji. Skontaktuj sie z administratorem.") {
+					http.Error(w, "location limit", 400)
+				}
 				return
 			}
 			l := Location{kind, q.RoomID, strings.TrimSpace(desc), strings.TrimSpace(q.Region)}

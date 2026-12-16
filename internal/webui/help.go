@@ -10,6 +10,7 @@ func mudletHelp(target string, can func(string) bool) (string, bool) {
 /bot config server URL
 /bot config token TOKEN
 /bot config status
+/bot config test - sprawdz serwer i token
 /bot config clear
 /bot config help`},
 		{"info", `Pomoc i wersja:

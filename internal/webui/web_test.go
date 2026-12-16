@@ -258,6 +258,15 @@ func TestMudletHelpAccountMiddleware(t *testing.T) {
 		}
 	}
 
+	req := httptest.NewRequest("POST", "/api/v1/command", strings.NewReader(`{"module":"info","command":"modules","params":{"status":"active"}}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Arkadia-Errors", "json-v1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"account":"player"`) || !strings.Contains(w.Body.String(), `"modules":["mob"]`) || !strings.Contains(w.Body.String(), buildinfo.Version()) {
+		t.Fatal("missing authorized diagnostic identity", w.Code, w.Body)
+	}
+
 }
 
 func TestActiveCatalogInlineEditor(t *testing.T) {
@@ -316,5 +325,36 @@ func TestActiveCatalogInlineEditor(t *testing.T) {
 	e, _ = c.Resolve("zloty klucz", "key")
 	if e.Description != "Nowy opis testowy" {
 		t.Fatal(e)
+	}
+}
+
+func TestMudletDiagnosticCommandError(t *testing.T) {
+	store, err := timer.Open(filepath.Join(t.TempDir(), "timers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := core.New()
+	router.Register(&timer.Service{Store: store, Config: timer.Config{Guild: "WKS", Zone: time.UTC}, Now: time.Now})
+	mux := http.NewServeMux()
+	Handler{Router: router, Token: "test-secret", Zone: time.UTC}.Register(mux)
+	for _, tc := range []struct {
+		token, mode string
+		status      int
+	}{
+		{"test-secret", "", 400},
+		{"test-secret", "json-v1", 200},
+		{"invalid-token", "json-v1", 401},
+	} {
+		req := httptest.NewRequest("POST", "/api/v1/command", strings.NewReader(`{"module":"timer","command":"show","params":{"id":"missing"}}`))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		req.Header.Set("X-Arkadia-Errors", tc.mode)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatal(w.Code, w.Body)
+		}
+		if tc.status == 200 && (!strings.Contains(w.Body.String(), "nie znaleziono przedmiotu") || !strings.Contains(w.Body.String(), `"http_status":400`) || !strings.Contains(w.Body.String(), `"code":"command_failed"`)) {
+			t.Fatal("missing error details", w.Body)
+		}
 	}
 }

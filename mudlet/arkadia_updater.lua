@@ -129,9 +129,12 @@ end
 local function fetch(j,stage,path,url)
   j.stage=stage;j.path=path;j.files[#j.files+1]=path
   if j.timeout then killTimer(j.timeout) end
-  j.timeout=tempTimer(60,function() if job==j then finish('Limit czasu pobierania. Pakiet bez zmian.') end end)
+  j.timeout=tempTimer(60,function() if job==j then finish('Limit czasu pobierania z GitHuba ('..stage..', 60 s). Pakiet bez zmian.') end end)
   local ok,result,err=pcall(downloadFile,path,url)
-  if not ok or result==false or (result==nil and err~=nil) then finish('Nie mozna rozpoczac pobierania. Pakiet bez zmian.') end
+  if not ok or result==false or (result==nil and err~=nil) then
+    local detail=B.httpError and B.httpError(ok and err or result) or "nie mozna rozpoczac pobierania"
+    finish('GitHub ('..stage..'): '..detail..'. Pakiet bez zmian.')
+  end
 end
 local function digest(path)
   local s=read(path,512);if not s then return end
@@ -221,7 +224,12 @@ function U.command(cmd)
 end
 local function event(name,fn) handlers[#handlers+1]=registerAnonymousEventHandler(name,fn) end
 event('sysDownloadDone',done)
-event('sysDownloadError',function(_,_,path) if job and path==job.path then finish('Blad pobierania z GitHuba. Pakiet bez zmian.') end end)
+event('sysDownloadError',function(_,message,path)
+  if job and path==job.path then
+    local detail=B.httpError and B.httpError(message) or "blad pobierania"
+    finish('GitHub ('..job.stage..'): '..detail..'. Pakiet bez zmian.')
+  end
+end)
 event('sysLoadEvent',function(_,fresh)
   if fresh==false or B.updateChecked then return end
   B.updateChecked=true;if U.auto~=false then U.check(true) end

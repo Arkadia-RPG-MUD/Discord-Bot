@@ -2,6 +2,7 @@ package webui
 
 import (
 	"arkadia-bot/internal/accounts"
+	"arkadia-bot/internal/buildinfo"
 	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
@@ -80,7 +81,14 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 				modules = append(modules, module)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"modules": modules})
+		result := map[string]any{"modules": modules}
+		if r.Header.Get("X-Arkadia-Errors") == "json-v1" {
+			result["version"] = buildinfo.Version()
+			if u.Name != "" {
+				result["account"] = u.Name
+			}
+		}
+		_ = json.NewEncoder(w).Encode(result)
 		return
 	}
 	if req.Module == "info" && req.Command == "help" {
@@ -100,6 +108,9 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := h.Router.Execute(r.Context(), req)
 	if e != nil {
+		if core.WriteDiagnostic(w, r, http.StatusBadRequest, "command_failed", e.Error()) {
+			return
+		}
 		w.WriteHeader(400)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
 		return

@@ -19,7 +19,7 @@ end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.9.7"
+ArkadiaBot.version = "0.9.8"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -61,17 +61,110 @@ local function itemColor(kind)
   else setFgColor(255, 205, 95) end -- gold
 end
 
+-- Mudlet exposes the error message and URL, not the HTTP error body. Keep
+-- transport details visible, but never echo API credentials or control codes.
+function ArkadiaBot.safeMessage(value)
+  local s=ascii(value):gsub("[%c]"," ")
+  s=s:gsub("[Bb][Ee][Aa][Rr][Ee][Rr]%s+[^%s]+","Bearer [UKRYTO]")
+  s=s:gsub("[a-fA-F0-9]+",function(v) return #v>=64 and "[UKRYTO]" or v end)
+  local token=ArkadiaBot.token
+  if type(token)=="string" and token~="" and token~="CHANGE_ME" then
+    local escaped=token:gsub("([^%w])","%%%1")
+    s=s:gsub(escaped,"[UKRYTO]")
+  end
+  if #s>400 then s=s:sub(1,400).."..." end
+  return s
+end
+
+function ArkadiaBot.headers(token)
+  return {["Content-Type"]="application/json",Authorization="Bearer "..token,["X-Arkadia-Errors"]="json-v1"}
+end
+
+local reasons={
+  [400]="Nieprawidlowe zadanie. Sprawdz skladnie i parametry.",
+  [401]="Token odrzucony. Wygeneruj lub skopiuj poprawny token z konta WWW i ustaw /bot config token TOKEN.",
+  [403]="Brak uprawnien. Sprawdz dostep do modulu lub konfiguracje proxy.",
+  [404]="Funkcja niedostepna dla konta lub nie znaleziono endpointu. Sprawdz URL, wersje backendu i /bot config test.",
+  [405]="Nieprawidlowa metoda HTTP. Sprawdz adres API oraz wersje backendu.",
+  [409]="Konflikt danych. Odswiez stan i sprobuj ponownie.",
+  [429]="Za duzo zadan. Odczekaj przed ponowna proba.",
+  [500]="Blad wewnetrzny backendu. Sprawdz log uslugi.",
+  [502]="Proxy nie moze polaczyc sie z backendem (Bad Gateway).",
+  [503]="Serwis niedostepny lub chwilowo wylaczony.",
+  [504]="Proxy nie otrzymalo odpowiedzi backendu w czasie."
+}
+function ArkadiaBot.httpError(message)
+  local safe=ArkadiaBot.safeMessage(message)
+  local low=safe:lower()
+  local status=tonumber(low:match("status code:?%s*(%d%d%d)") or low:match("http[%s/:%.%d]*%s+(%d%d%d)") or low:match("status:?%s*(%d%d%d)"))
+  if not status then
+    -- Qt often provides the HTTP reason phrase rather than a numeric code.
+    local phrases={{"unauthorized",401},{"authentication required",401},{"requires authentication",401},{"forbidden",403},{"not found",404},{"bad request",400},{"method not allowed",405},{"conflict",409},{"too many requests",429},{"internal server error",500},{"bad gateway",502},{"service unavailable",503},{"gateway timeout",504}}
+    if not low:find("host",1,true) or low:find("server replied",1,true) then
+      for _,pair in ipairs(phrases) do if low:find(pair[1],1,true) then status=pair[2];break end end
+    end
+  end
+  local reason
+  if status and status>=400 and status<=599 then
+    reason="HTTP "..status..": "..(reasons[status] or (status>=500 and "Blad serwera." or "Zadanie odrzucone."))
+  else
+    status=nil
+    if low:find("host not found",1,true) or low:find("could not resolve",1,true) or low:find("dns",1,true) then reason="DNS: nie mozna znalezc adresu serwera."
+    elseif low:find("certificate",1,true) or low:find("ssl",1,true) or low:find("tls",1,true) then reason="TLS: blad certyfikatu lub szyfrowania HTTPS."
+    elseif low:find("refused",1,true) then reason="Polaczenie odrzucone. Sprawdz serwis, port i proxy."
+    elseif low:find("timed out",1,true) or low:find("timeout",1,true) then reason="Timeout polaczenia z serwerem."
+    elseif low:find("network",1,true) or low:find("connection",1,true) then reason="Blad polaczenia sieciowego."
+    else reason="Blad HTTP/transportu (brak kodu odpowiedzi)." end
+  end
+  if safe~="" then reason=reason.." | "..safe end
+  return reason,status
+end
+function ArkadiaBot.applicationError(data)
+  if type(data)~="table" or type(data.error)~="string" then return nil end
+  local code=type(data.code)=="string" and " ["..ArkadiaBot.safeMessage(data.code).."]" or ""
+  return ArkadiaBot.safeMessage(data.error)..code
+end
+function ArkadiaBot.startError(ok,result,err)
+  if not ok then return ArkadiaBot.httpError(result) end
+  if result==false or (result==nil and err~=nil) then return ArkadiaBot.httpError(err or "Mudlet odrzucil zadanie.") end
+end
+
+-- Correlate requests by a unique URL; expired/configuration-old replies are
+-- ignored, so concurrent commands can report the correct operation.
+ArkadiaBot.pendingRequests={}
+function ArkadiaBot.clearRequests()
+  for _,p in pairs(ArkadiaBot.pendingRequests) do if p.timer then pcall(killTimer,p.timer) end end
+  ArkadiaBot.pendingRequests={}
+end
+local function takeRequest(url)
+  local p=ArkadiaBot.pendingRequests[url]
+  if not p then return nil end
+  ArkadiaBot.pendingRequests[url]=nil
+  if p.timer then pcall(killTimer,p.timer) end
+  return p
+end
+local function operation(p) return p.module.." "..p.command end
 function ArkadiaBot.request(module, command, params)
-  if ArkadiaBot.token == "CHANGE_ME" then
-    cecho("<red>\n[bot] Ustaw token API: /bot config token TOKEN.\n<reset>")
+  if ArkadiaBot.url=="" or ArkadiaBot.token=="CHANGE_ME" or ArkadiaBot.token=="" then
+    out("\n[bot] Ustaw serwer i token API: /bot config help.\n")
     return
   end
   local data = {module=module, command=command, params=params or {}}
-  -- yajl encodes an empty Lua table as an array in some versions: always pass a field.
   if next(data.params) == nil then data.params = {status="active"} end
-  postHTTP(yajl.to_string(data), ArkadiaBot.url, {
-    ["Content-Type"]="application/json", ["Authorization"]="Bearer " .. ArkadiaBot.token
-  })
+  ArkadiaBot.requestSerial=(ArkadiaBot.requestSerial or 0)+1
+  local url=ArkadiaBot.url.."?request="..string.format("%.0f",getEpoch()*1000).."-"..ArkadiaBot.requestSerial
+  local p={module=module,command=command}
+  ArkadiaBot.pendingRequests[url]=p
+  local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(data), url, ArkadiaBot.headers(ArkadiaBot.token)) end)
+  local failure=ArkadiaBot.startError(ok,ret,err)
+  if failure then takeRequest(url);out("\n[bot] "..operation(p)..": "..failure.."\n");return end
+  p.timer=tempTimer(25,function()
+    if ArkadiaBot.pendingRequests[url]==p then
+      ArkadiaBot.pendingRequests[url]=nil
+      out("\n[bot] "..operation(p)..": Limit czasu odpowiedzi API (25 s). Operacja mogla zostac wykonana; przed ponowieniem sprawdz stan.\n")
+    end
+  end)
+  return url
 end
 
 function ArkadiaBot.add(kind, name, taken_at, hours, allies, location)
@@ -101,7 +194,7 @@ function ArkadiaBot.command(module, command, raw)
   for piece in ((raw or "") .. "|"):gmatch("(.-)|") do
     parts[#parts+1] = piece:match("^%s*(.-)%s*$")
   end
-  if module ~= "timer" then cecho("<red>\n[bot] Nieznany modul.\n<reset>"); return end
+  if module ~= "timer" then cecho("<red>\n[bot] Nieznany modul. Uzyj /bot help.\n<reset>"); return end
   if command == "add" then
     ArkadiaBot.request(module,command,{raw=parts[1] or "",location=parts[2] or ""})
   elseif command == "check" then
@@ -123,7 +216,7 @@ function ArkadiaBot.command(module, command, raw)
     if parts[4] ~= nil then p.allies=parts[4] end
     if parts[5] ~= nil then p.location=parts[5] end
     ArkadiaBot.request(module,command,p)
-  else cecho("<red>\n[bot] Nieznana komenda.\n<reset>") end
+  else cecho("<red>\n[bot] Nieznana komenda timer. Uzyj /bot timer help.\n<reset>") end
 end
 
 local function utf8len(s)
@@ -176,18 +269,29 @@ local function showCatalog(items)
   end
 end
 function ArkadiaBot.onDone(event, url, response)
-  if url ~= ArkadiaBot.url then return end
+  local p=takeRequest(url);if not p then return end
   local ok, data = pcall(yajl.to_value, response)
   if ok and type(data) == "string" then out("\n[bot] " .. data .. "\n"); return end
-  if not ok or type(data) ~= "table" then out("\n[bot] Nieprawidlowa odpowiedz API.\n"); return end
-  if data.error then out("\n[bot] Blad: " .. data.error .. "\n")
-  elseif data.id then showItem(data)
-  elseif #data == 0 then out("\n[bot] Brak rekordow.\n")
-  elseif data[1].id then showList(data)
-  else showCatalog(data) end
+  if not ok or type(data) ~= "table" then
+    local hint=type(response)=="string" and response:match("^%s*<") and "Otrzymano HTML zamiast JSON. Sprawdz adres API i proxy." or "Brak poprawnego JSON (lub odpowiedz za duza dla Mudleta)."
+    out("\n[bot] "..operation(p)..": "..hint.."\n");return
+  end
+  local failure=ArkadiaBot.applicationError(data)
+  if failure then out("\n[bot] "..operation(p)..": "..failure.."\n");return end
+  local rendered=pcall(function()
+    if data.id then showItem(data)
+    elseif #data == 0 then
+      if next(data)~=nil then out("\n[bot] "..operation(p)..": Nieoczekiwana struktura odpowiedzi API.\n")
+      else out("\n[bot] Brak rekordow.\n") end
+    elseif type(data[1])~="table" then out("\n[bot] "..operation(p)..": Nieoczekiwany format listy.\n")
+    elseif data[1].id then showList(data)
+    else showCatalog(data) end
+  end)
+  if not rendered then resetFormat();out("\n[bot] "..operation(p)..": Niekompletna odpowiedz API; sprawdz wersje backendu i skryptow.\n") end
 end
 function ArkadiaBot.onError(event, message, url)
-  if url == ArkadiaBot.url or message == ArkadiaBot.url then out("\n[bot] Blad HTTP; sprawdz konfiguracje i log serwera.\n") end
+  local p=takeRequest(url);if not p then return end
+  out("\n[bot] "..operation(p)..": "..ArkadiaBot.httpError(message).."\n")
 end
 if ArkadiaBot.doneHandler then killAnonymousEventHandler(ArkadiaBot.doneHandler) end
 if ArkadiaBot.errorHandler then killAnonymousEventHandler(ArkadiaBot.errorHandler) end

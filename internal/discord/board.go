@@ -33,7 +33,7 @@ type Board struct {
 	state                             boardState
 	fingerprint                       [32]byte
 	last                              time.Time
-	loaded                            bool
+	loaded, unsaved                  bool
 	published                         atomic.Value
 }
 
@@ -53,6 +53,13 @@ func NewCalendarBoard(r *core.Router, g, ch, token, path string) *Board {
 	b.kind="calendar"
 	return b
 }
+// Keep the original calendar state and all existing links intact.
+func NewClockBoard(r *core.Router, g, ch, token, path string) *Board {
+	b := NewBoard(r, g, ch, token, path+".clock."+ch+".json")
+	b.kind = "clock"
+	return b
+}
+
 func (b *Board) Link() string {
 	if v := b.published.Load(); v != nil {
 		return v.(string)
@@ -138,11 +145,11 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 	}
 	var data M
 	var raw []byte
-	if b.kind=="calendar" {
+	if b.kind == "calendar" || b.kind == "clock" {
 		v, err := b.router.Execute(ctx, core.Request{Module:"calendar",Command:"list",Params:map[string]string{"domain":"all"}})
 		if err != nil {return err}
 		views,ok:=v.([]calendar.View);if !ok{return fmt.Errorf("invalid calendar response")}
-		data=M{"content":calendarText(views),"allowed_mentions":M{"parse":[]string{}}}
+		data = calendarData(views, b.kind == "clock")
 		raw,_=json.Marshal(data)
 	} else {
 		v, err := b.router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: map[string]string{"kind": b.kind}})
@@ -163,8 +170,11 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 			return e
 		}
 		if status >= 200 && status < 300 {
-			if e = b.save(); e != nil {
-				return e
+			if b.unsaved {
+				if e = b.save(); e != nil {
+					return e
+				}
+				b.unsaved = false
 			}
 			b.last = now
 			b.fingerprint = fp
@@ -181,7 +191,11 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 		b.published.Store("")
 	}
 	// Discord nonce prevents duplicate messages on short network retries.
-	nonce := fmt.Sprintf("%x", sha256.Sum256([]byte(b.channel+"/arkadia-board")))[:24]
+	key := b.channel + "/arkadia-board"
+	if b.kind == "calendar" || b.kind == "clock" {
+		key += "/" + b.kind
+	}
+	nonce := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:24]
 	data["nonce"] = nonce
 	data["enforce_nonce"] = true
 	status, body, e := b.request(ctx, "POST", route, data)
@@ -199,9 +213,11 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 	}
 	b.state = boardState{Channel: b.channel, ID: result.ID}
 	b.publishLink()
+	b.unsaved = true
 	if e = b.save(); e != nil {
 		return e
 	}
+	b.unsaved = false
 	b.last = now
 	b.fingerprint = fp
 	return nil

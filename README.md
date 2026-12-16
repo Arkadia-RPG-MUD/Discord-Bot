@@ -1,6 +1,14 @@
-# Arkadia Bot — framework gildii v0.10.7
+# Arkadia Bot — framework gildii v0.10.8
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.8 — Discord · Zegar Arkadii i Kalendarz świąt
+
+W tym samym kanale Discorda bot utrzymuje dwie wiadomości. Dotychczasowy identyfikator pozostaje przy kalendarzu. Zegar przy pierwszym uruchomieniu dostaje osobny identyfikator. Zachowaj oba pliki stanu, `<CALENDAR_BOARD_STATE>.<kanał>.json` oraz `<CALENDAR_BOARD_STATE>.clock.<kanał>.json`. Bot potrzebuje uprawnień do wyświetlania kanału, wysyłania wiadomości i osadzania linków (Embed Links). Zegar odświeża się co około 5 sekund. Kalendarz aktualizuje się po zmianie wydarzeń oraz przy kontrolnym odświeżeniu co godzinę.
+
+- `/bot calendar clock [domain]` pokazuje godzinę IG, datę, porę roku, jasność, momenty jej zmian i stan synchronizacji. Kolory wskazują wschód, dzień, zmierzch i noc. Czerwień sygnalizuje problem z synchronizacją.
+- `/bot calendar list [domain]` pokazuje święta i fazy księżyca. Zielony znacznik oznacza trwające wydarzenie. W widoku obu domen limit wynosi po 6 pozycji, a po wyborze jednej domeny do 8. Discord wyświetla terminy rzeczywiste w strefie odbiorcy.
+- Obie komendy odpowiadają prywatnie. Argument `domain` przyjmuje `ishtar`, `imperium` lub `all`. Po zmianie wersji zarejestruj komendy przez `arkadiabot register-discord` w środowisku usługi. Przy wdrożeniu przez `scripts/deploy.sh` z konfiguracją Discorda ten krok jest automatyczny.
 
 ## v0.10.7 — wspólna diagnostyka Mudleta
 

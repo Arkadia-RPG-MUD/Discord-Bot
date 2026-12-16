@@ -111,7 +111,7 @@ func main() {
 	router := core.New()
 	router.Register(buildinfo.Service{})
 	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
-	var board, magicBoard, calendarBoard *discord.Board
+	var board, magicBoard, calendarBoard, clockBoard *discord.Board
 	var radarService *radar.Service
 	mux := http.NewServeMux()
 	radarEnabled, e := strconv.ParseBool(strings.ToLower(strings.TrimSpace(env("RADAR_ENABLED", "false"))))
@@ -135,7 +135,10 @@ func main() {
 		cs.Register(mux); router.Register(cs)
 		log.Print("Calendar enabled: /calendar")
 		if dc.CalendarChannel != "" && dc.Guild != "" && os.Getenv("DISCORD_BOT_TOKEN") != "" {
-			calendarBoard = discord.NewCalendarBoard(router, dc.Guild, dc.CalendarChannel, os.Getenv("DISCORD_BOT_TOKEN"), env("CALENDAR_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".calendar-board"))
+			state := env("CALENDAR_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".calendar-board")
+			token := os.Getenv("DISCORD_BOT_TOKEN")
+			calendarBoard = discord.NewCalendarBoard(router, dc.Guild, dc.CalendarChannel, token, state)
+			clockBoard = discord.NewClockBoard(router, dc.Guild, dc.CalendarChannel, token, state)
 		}
 	}
 	if mobEnabled {
@@ -257,7 +260,10 @@ func main() {
 	if magicBoard != nil {
 		go magicBoard.Run(ctx)
 	}
-	if calendarBoard != nil {go calendarBoard.Run(ctx)}
+	if calendarBoard != nil {
+		go calendarBoard.Run(ctx)
+		go clockBoard.Run(ctx)
+	}
 	if reminders != nil {
 		go reminders.Run(ctx)
 	}

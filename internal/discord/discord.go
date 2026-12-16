@@ -157,6 +157,29 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 			return M{"type": 8, "data": M{"choices": choices}}
 		}
 	case 3:
+		if i.Data.CustomID == "timer:finish" {
+			if len(i.Data.Values) != 1 {
+				return msg("Wybierz jeden klucz.")
+			}
+			id, version, ok := strings.Cut(i.Data.Values[0], ":")
+			if !ok || version == "" {
+				return msg("Nieprawidłowy wybór klucza.")
+			}
+			v, err := h.Router.Execute(ctx, core.Request{Module: "timer", Command: "show", Params: map[string]string{"id": id}})
+			if err != nil {
+				return msg(err.Error())
+			}
+			item := v.(timer.View)
+			if item.Kind != "key" || version != strconv.Itoa(item.Version) {
+				return msg("Wybierz aktualny klucz po odświeżeniu listy.")
+			}
+			// Confirm privately so the shared board is never replaced by a receipt.
+			reply := msg(fmt.Sprintf("Przenieść **%s** (ID %s) do archiwum jako **Zrobiony**?", escape(item.Name), item.ID))
+			reply["data"].(M)["components"] = []M{{"type": 1, "components": []M{{
+				"type": 2, "style": 3, "label": "Zrobiony", "custom_id": "timer:done:" + item.ID + ":" + version,
+			}}}}
+			return reply
+		}
 		if i.Data.CustomID == "timer:add-search" {
 			return addSearchModal()
 		}
@@ -239,10 +262,13 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 			}
 			return h.modal(item)
 		}
-		if parts[1] != "delete" && parts[1] != "refresh" {
+		if parts[1] != "delete" && parts[1] != "done" && parts[1] != "refresh" {
 			return msg("Nieznana akcja")
 		}
 		cmd = parts[1]
+		if cmd == "done" && p["version"] == "" {
+			return msg("Odśwież kartę klucza.")
+		}
 		if cmd == "refresh" {
 			cmd = "show"
 		}
@@ -395,7 +421,10 @@ func (h Handler) card(v timer.View, update, public bool) M {
 		for _, b := range []struct {
 			cmd, label string
 			style      int
-		}{{"edit", "Edytuj", 1}, {"refresh", "Odśwież", 2}, {"delete", "Usuń", 4}} {
+		}{{"edit", "Edytuj", 1}, {"refresh", "Odśwież", 2}, {"done", "Zrobiony", 3}, {"delete", "Usuń", 4}} {
+			if b.cmd == "done" && v.Kind != "key" {
+				continue
+			}
 			buttons = append(buttons, M{"type": 2, "style": b.style, "label": b.label, "custom_id": fmt.Sprintf("timer:%s:%s:%d", b.cmd, v.ID, v.Version)})
 		}
 		data["components"] = []M{{"type": 1, "components": buttons}}
@@ -444,7 +473,7 @@ func nameOption() M {
 }
 func Command() M {
 	id := option("id", "ID przedmiotu", true, 3)
-	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Ostatnio usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "calendar", "description": "Kalendarz Arkadii", "options": []M{sub("list", "Nadchodzące święta", option("domain", "Domena", false, 3, "ishtar", "imperium", "all")), sub("clock", "Czas, jasność i pora roku", option("domain", "Domena", false, 3, "ishtar", "imperium", "all"))}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
+	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("done", "Oznacz klucz jako zrobiony i przenieś do archiwum", id), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Zrobione klucze, usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "calendar", "description": "Kalendarz Arkadii", "options": []M{sub("list", "Nadchodzące święta", option("domain", "Domena", false, 3, "ishtar", "imperium", "all")), sub("clock", "Czas, jasność i pora roku", option("domain", "Domena", false, 3, "ishtar", "imperium", "all"))}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
 }
 
 // Register uses POST upsert for /bot; it does not overwrite unrelated commands.

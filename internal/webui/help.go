@@ -43,6 +43,7 @@ func mudletHelp(target string, can func(string) bool) (string, bool) {
 /bot timer add [key|magic] NAZWA [GILDIE] [DATA] | [LOKALIZACJA]
 /bot timer show ID
 /bot timer edit ID | DATA | GODZINY | GILDIE | LOKALIZACJA
+/bot timer done ID - oznacz klucz jako Zrobiony i przenies do archiwum
 /bot timer delete ID
 ID egzemplarza znajdziesz na WWW lub Discordzie. Pola edycji oddzielaj znakiem |.`},
 		{"map", `Radar:

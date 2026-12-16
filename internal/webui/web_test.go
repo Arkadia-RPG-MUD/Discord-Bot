@@ -358,3 +358,31 @@ func TestMudletDiagnosticCommandError(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyDoneWeb(t *testing.T) {
+	store,err:=timer.Open(filepath.Join(t.TempDir(),"timers.json"))
+	if err!=nil { t.Fatal(err) }
+	r:=core.New()
+	r.Register(&timer.Service{Store:store,Config:timer.Config{Guild:"WKS",KeyHours:120,MagicHours:120,Zone:time.UTC},Now:time.Now})
+	var id string
+	for _,kind:=range []string{"key","magic"} {
+		v,err:=r.Execute(context.Background(),core.Request{Module:"timer",Command:"add",Params:map[string]string{"kind":kind,"name":kind}})
+		if err!=nil { t.Fatal(err) }
+		if kind=="key" { id=v.(timer.View).ID }
+	}
+	mux:=http.NewServeMux()
+	Handler{Router:r,User:"a",Password:"p",Token:"t",Guild:"WKS",Zone:time.UTC}.Register(mux)
+	request:=func(method,path,body string)*httptest.ResponseRecorder {
+		req:=httptest.NewRequest(method,path,strings.NewReader(body))
+		req.SetBasicAuth("a","p")
+		req.Header.Set("Content-Type","application/x-www-form-urlencoded")
+		req.Header.Set("Origin","http://example.com")
+		w:=httptest.NewRecorder()
+		mux.ServeHTTP(w,req)
+		return w
+	}
+	if body:=request("GET","/","").Body.String();strings.Count(body,`value="done"`)!=1 { t.Fatal(body) }
+	if w:=request("POST","/","command=done&id="+id+"&version=1"); w.Code!=303 { t.Fatal(w.Code,w.Body.String()) }
+	if body:=request("GET","/","").Body.String();strings.Contains(body,`value="done"`) { t.Fatal(body) }
+	if body:=request("GET","/?view=archive","").Body.String();!strings.Contains(body,"Zrobiony") || strings.Contains(body,`value="done"`) { t.Fatal(body) }
+}

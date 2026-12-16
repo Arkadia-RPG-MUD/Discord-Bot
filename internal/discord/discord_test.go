@@ -215,3 +215,39 @@ func TestGuildWideCommandsAndOutputRouting(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestDoneFromSharedKeyList(t *testing.T) {
+	ctx := context.Background()
+	r := core.New()
+	store, err := timer.Open(filepath.Join(t.TempDir(), "timers.json"))
+	if err != nil { t.Fatal(err) }
+	r.Register(&timer.Service{Store: store, Config: timer.Config{Guild:"WKS", KeyHours:120, MagicHours:120, Zone:time.UTC}, Now:time.Now})
+	for _,kind := range []string{"key","magic"} {
+		if _,err:=r.Execute(ctx,core.Request{Module:"timer",Command:"add",Params:map[string]string{"name":kind,"kind":kind}});err!=nil { t.Fatal(err) }
+	}
+	h:=Handler{Router:r,Guild:"g",Roles:map[string]bool{"r":true}}
+	rows:=h.list(ctx,"",0,true)["data"].(M)["components"].([]M)
+	menu:=rows[1]["components"].([]M)[0]
+	opts:=menu["options"].([]M)
+	if menu["custom_id"]!="timer:finish" || len(opts)!=1 { t.Fatal(menu) }
+	var i Interaction
+	i.Type,i.Guild,i.Member.User.ID=3,"g","user"
+	i.Data.CustomID="timer:finish"
+	i.Data.Values=[]string{opts[0]["value"].(string)}
+	if d:=h.handle(ctx,i)["data"].(M);d["components"]!=nil { t.Fatal("unauthorized",d) }
+	i.Member.Roles=[]string{"r"}
+	reply:=h.handle(ctx,i)
+	data:=reply["data"].(M)
+	if reply["type"]!=4 || data["flags"]!=64 { t.Fatal(reply) }
+	if len(h.list(ctx,"",0,false)["data"].(M)["components"].([]M))!=3 { t.Fatal("premature completion") }
+	i.Data.CustomID=data["components"].([]M)[0]["components"].([]M)[0]["custom_id"].(string)
+	i.Data.Values=nil
+	if result:=h.handle(ctx,i);result["type"]!=7 { t.Fatal(result) }
+	if result:=h.handle(ctx,i);result["type"]!=4 { t.Fatal("duplicate completion") }
+	archive:=h.list(ctx,"archive",0,false)["data"].(M)
+	if !strings.Contains(archive["embeds"].([]M)[0]["description"].(string),"Zrobiony") { t.Fatal(archive) }
+	for _,item:=range store.List() {
+		if item.Kind=="key" && (!item.Done || item.UpdatedBy!="discord/user") { t.Fatal(item) }
+		if item.Kind=="magic" && item.Archived { t.Fatal(item) }
+	}
+}

@@ -59,3 +59,30 @@ d,c=ArkadiaBot.httpError("Connection refused");assert(not c and d:find("odrzucon
 assert(not table.concat(output):find(ArkadiaBot.token,1,true))
 ArkadiaBot.clearRequests()
 print("Diagnostic errors: server details, status, DNS, TLS, timeout, token redaction, request correlation PASS")
+
+local key={kind="key",id="1234567890abcdef",name="zloty klucz",version=4,status="active",expires_local="2026-12-20 12:00",owner="WKS"}
+local magic={kind="magic",id="abcdef1234567890",name="amulet",version=1,status="active",expires_local=key.expires_local}
+local n=#links
+done({magic,key})
+assert(#links==n+1)
+local listURL=requestURL
+links[n+1]()
+assert(requestURL==listURL and #links==n+2)
+links[n+2]()
+assert(request.command=="done" and request.params.id==key.id and request.params.version=="4")
+ArkadiaBot.onDone(nil,requestURL,"Zrobiony - klucz przeniesiono do archiwum.")
+assert(output[#output]:find("Zrobiony",1,true))
+done(key)
+assert(#links==n+3)
+ArkadiaBot.clearRequests()
+links[n+3]()
+assert(#links==n+3 and output[#output]:find("Odswiez",1,true))
+key.status="done"
+done({key})
+assert(#links==n+3 and table.concat(output):find(" | Zrobiony",1,true))
+local prev=requestURL
+ArkadiaBot.command("timer","done","")
+assert(requestURL==prev)
+ArkadiaBot.command("timer","done",key.id)
+assert(request.command=="done" and request.params.id==key.id and not request.params.version)
+print("Done action: key only, confirmation, version, session invalidation, archive and command PASS")

@@ -166,3 +166,50 @@ func TestRetentionAndMap(t *testing.T) {
 		t.Fatal(n, e)
 	}
 }
+
+func TestDoneKeyRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "timers.json")
+	store, err := Open(path)
+	if err != nil { t.Fatal(err) }
+	now := time.Unix(1800000000, 0).UTC()
+	s := &Service{Store: store, Config: Config{KeyHours: 120, MagicHours: 120, Zone: time.UTC}, Now: func() time.Time { return now }}
+	call := func(cmd string, p map[string]string) any {
+		t.Helper()
+		x, err := s.Execute(context.Background(), core.Request{Command: cmd, Params: p, Actor: "api/player"})
+		if err != nil { t.Fatal(err) }
+		return x
+	}
+	reject := func(id, version string) {
+		t.Helper()
+		if _, err := s.Execute(context.Background(), core.Request{Command: "done", Params: map[string]string{"id": id, "version": version}}); err == nil {
+			t.Fatal("unexpected completion", id)
+		}
+	}
+	key := call("add", map[string]string{"name":"klucz", "kind":"key"}).(View)
+	other := call("add", map[string]string{"name":"klucz", "kind":"key"}).(View)
+	magic := call("add", map[string]string{"name":"amulet", "kind":"magic"}).(View)
+	reject(magic.ID, "1")
+	reject(key.ID, "2")
+	now = now.Add(time.Hour)
+	call("done", map[string]string{"id":key.ID, "version":"1"})
+	reject(key.ID, "")
+	if len(call("list", nil).([]View)) != 2 { t.Fatal("wrong active count") }
+	if v:=call("show",map[string]string{"id":other.ID}).(View);v.Done { t.Fatal(v) }
+	store, err = Open(path)
+	if err != nil { t.Fatal(err) }
+	s.Store = store
+	archive := func() []View { return call("list",map[string]string{"status":"archive"}).([]View) }
+	rows := archive()
+	if len(rows)!=1 { t.Fatal(rows) }
+	v := rows[0]
+	if v.ID!=key.ID || !v.Archived || !v.Done || v.Status!="done" || v.RemainingHours!=0 || v.Version!=2 || v.UpdatedBy!="api/player" || !v.ArchiveTime().Equal(now) {
+		t.Fatal(v)
+	}
+	now=now.Add(7*24*time.Hour-time.Second)
+	reject(other.ID,"1")
+	if item,e:=store.Get(key.ID);e!=nil || item.Status(now)!="done" { t.Fatal(item,e) }
+	if removed,e:=store.Prune(now);e!=nil || removed!=0 { t.Fatal(removed,e) }
+	now=now.Add(time.Second)
+	for _,row:=range archive() { if row.ID==key.ID { t.Fatal("retained past cutoff") } }
+	if removed,e:=store.Prune(now);e!=nil || removed!=1 { t.Fatal(removed,e) }
+}

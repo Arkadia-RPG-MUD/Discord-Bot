@@ -29,12 +29,16 @@ type Item struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	RemovedAt *time.Time `json:"removed_at,omitempty"`
 	Archived  bool       `json:"archived"`
+	Done      bool       `json:"done,omitempty"`
 	Version   int        `json:"version"`
 }
 
 func (i Item) Expires() time.Time { return i.TakenAt.Add(time.Duration(i.Hours) * time.Hour) }
 func (i Item) Status(now time.Time) string {
 	if i.Archived {
+		if i.Kind == "key" && i.Done {
+			return "done"
+		}
 		return "archived"
 	}
 	if !now.Before(i.Expires()) {
@@ -208,14 +212,19 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 			return nil, e
 		}
 		return s.view(i, now), nil
-	case "delete":
-		_, e := s.Store.Update(p["id"], func(i Item) (Item, error) {
+	case "delete", "done":
+		done := r.Command == "done"
+		item, e := s.Store.Update(p["id"], func(i Item) (Item, error) {
 			if i.Status(now) != "active" {
 				return i, errors.New("przedmiotu już nie ma w rejestrze")
 			}
 			if v := p["version"]; v != "" && v != strconv.Itoa(i.Version) {
 				return i, errors.New("rekord zmieniony; otwórz go ponownie")
 			}
+			if done && i.Kind != "key" {
+				return i, errors.New("tylko klucz można oznaczyć jako zrobiony")
+			}
+			i.Done = done
 			i.Archived = true
 			i.RemovedAt = &now
 			i.UpdatedAt = now
@@ -225,6 +234,9 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		})
 		if e != nil {
 			return nil, e
+		}
+		if done {
+			return "Zrobiony - klucz " + item.ID + " przeniesiono do archiwum.", nil
 		}
 		return "Usunięto z aktywnego rejestru.", nil
 	case "edit":

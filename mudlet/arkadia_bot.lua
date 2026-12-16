@@ -19,7 +19,7 @@ end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.10.8"
+ArkadiaBot.version = "0.10.9"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -139,7 +139,9 @@ end
 -- Correlate requests by a unique URL; expired/configuration-old replies are
 -- ignored, so concurrent commands can report the correct operation.
 ArkadiaBot.pendingRequests={}
+ArkadiaBot.actionSession={}
 function ArkadiaBot.clearRequests()
+  ArkadiaBot.actionSession={}
   for _,p in pairs(ArkadiaBot.pendingRequests) do if p.timer then pcall(killTimer,p.timer) end end
   ArkadiaBot.pendingRequests={}
 end
@@ -221,6 +223,10 @@ function ArkadiaBot.command(module, command, raw)
     local kind = parts[1] or ""
     if kind == "active" or kind == "all" then kind = parts[2] or "" end
     ArkadiaBot.request(module,command,{kind=kind})
+  elseif command == "done" then
+    local id=(raw or ""):match("^%s*(%x+)%s*$")
+    if not id or #id~=16 then out("\n[bot] Uzyj /bot timer done ID lub kliknij [Zrobiony] na liscie.\n");return end
+    ArkadiaBot.request(module,"done",{id=id:lower()})
   elseif command == "show" or command == "delete" then
     ArkadiaBot.request(module,command,{id=parts[1]})
   elseif command == "edit" then
@@ -245,12 +251,32 @@ local function linkedName(name, id, desc)
     echoLink(ascii(name), function() expandAlias("/idz " .. id) end, ascii(desc ~= "" and desc or ("/idz " .. id)), true)
   else out(name) end
 end
+local function doneLink(item)
+  local revision=tonumber(item.version)
+  if item.kind~="key" or item.status~="active" or not revision then return end
+  local id,version,name=item.id,string.format("%.0f",revision),clean(item.name)
+  local session=ArkadiaBot.actionSession
+  local function valid()
+    if ArkadiaBot and session==ArkadiaBot.actionSession then return true end
+    out("\n[bot] Zmieniono konfiguracje. Odswiez /bot timer list.\n")
+  end
+  out(" ")
+  echoLink("[Zrobiony]",function()
+    if not valid() then return end
+    out("\n[bot] "..name.." ("..id..") - przeniesc do archiwum? ")
+    echoLink("[Potwierdz]",function()
+      if valid() then ArkadiaBot.request("timer","done",{id=id,version=version}) end
+    end,"Oznacz jako Zrobiony",true)
+    out("\n")
+  end,"Oznacz klucz jako zrobiony (wymaga potwierdzenia)",true)
+end
 local function showItem(item)
   itemColor(item.kind)
   out("\n[bot] " .. item.kind .. " | ")
   linkedName(clean(item.name),item.use_location_id,item.description or item.use_description or "")
-  out(" | "..item.status.." | wygasa: "..(item.expires_local or item.expires_at).." | ID: "..item.id.."\n")
-  out("  Gildia: "..item.owner.." | sojusznicy: "..table.concat(item.allies or {}, ", ").." | "..(item.location or "").."\n")
+  out(" | "..item.status.." | wygasa: "..(item.expires_local or item.expires_at).." | ID: "..item.id)
+  doneLink(item)
+  out("\n  Gildia: "..item.owner.." | sojusznicy: "..table.concat(item.allies or {}, ", ").." | "..(item.location or "").."\n")
   resetFormat()
 end
 local function showList(items)
@@ -267,7 +293,9 @@ local function showList(items)
     itemColor(item.kind)
     linkedName(name,item.use_location_id,item.description or item.use_description or "")
     out(string.rep(" ",math.max(0,width-#name))..string.format(" | %9.1f | %-16s | %s",item.remaining_hours or 0,item.expires_local or item.expires_at,pad(shared,sharedWidth)))
-    if item.status~="active" then out(" | "..item.status) end
+    if item.status=="done" then out(" | Zrobiony")
+    elseif item.status~="active" then out(" | "..item.status)
+    else doneLink(item) end
     out("\n")
     resetFormat()
   end

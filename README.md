@@ -1,6 +1,16 @@
-# Arkadia Bot — framework gildii v0.10.8
+# Arkadia Bot — framework gildii v0.10.9
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.9 — Zrobiony
+
+Aktywny egzemplarz klucza można oznaczyć jako **Zrobiony**. Znika z aktywnego rejestru i z kolejnych przypomnień. Zachowuje oryginalną datę wygaśnięcia, a termin usunięcia z archiwum liczy się od chwili oznaczenia według `ARCHIVE_DAYS` (domyślnie 7 dni). Opcja nie zmienia katalogu, pozostałych egzemplarzy ani magii. Zwykłe usunięcie i wygaśnięcie działają jak wcześniej.
+
+- WWW — wybierz **Zrobiony** obok klucza i potwierdź.
+- Discord — na liście wybierz „Oznacz klucz jako zrobiony…” i potwierdź w prywatnej wiadomości. Na karcie klucza przycisk **Zrobiony** działa od razu. Dostępne są też `/bot timer done id:…` i `/bot timer archive`.
+- Mudlet — na liście lub karcie klucza kliknij `[Zrobiony]`, potem `[Potwierdz]`. Polecenie `/bot timer done ID` działa bez dodatkowego pytania. Archiwum otwiera `/bot timer archive`.
+- API modułu timer — komenda `done` przyjmuje `id` oraz opcjonalne `version`. W archiwum zwraca `status: "done"`, `archived: true`, `done: true` i `removed_at`. Dotychczasowe pliki danych nie wymagają migracji.
+- Najpierw zaktualizuj serwer. Jeśli nie używasz `scripts/deploy.sh`, po wdrożeniu zarejestruj komendy przez `arkadiabot register-discord`. W Mudlecie zainstaluj aktualizację po opublikowaniu wydania.
 
 ## v0.10.8 — Discord · Zegar Arkadii i Kalendarz świąt
 
@@ -422,7 +432,7 @@ Nowy moduł implementuje `core.Module` (`Name`, `Execute`) i jest rejestrowany w
 ## Reguły timera
 
 - Klucz i magia są osobnymi typami (`key`, `magic`). Domyślnie oba mają 120 godzin od momentu wyjęcia, czyli 5 * 24 godzin rzeczywistych, także przy zmianie czasu letniego. Czas nie biegnie według czasu gry.
-- `expires_at = taken_at + hours`. Lista zawiera tylko aktywne rekordy, sortowane rosnąco po `expires_at` (remisy po ID). Wygasłe i ręcznie usunięte rekordy są niewidoczne w aktywnej liście i przechowywane przez ARCHIVE_DAYS (od wygaśnięcia lub usunięcia); fizyczne czyszczenie następuje przy starcie i co minutę. Archiwum jest tylko do odczytu. `remaining_hours` to pozostały rzeczywisty czas w godzinach, `expires_local` to data w APP_TZ; `hours` pozostaje nominalną ważnością. Dodanie lub edycja z datą wygaśnięcia w przeszłości jest odrzucane.
+- `expires_at = taken_at + hours`. Lista zawiera tylko aktywne rekordy, sortowane rosnąco po `expires_at` (remisy po ID). Wygasłe, ręcznie usunięte i zrobione rekordy są przechowywane w archiwum przez `ARCHIVE_DAYS` od wygaśnięcia, usunięcia lub oznaczenia jako zrobione. Fizyczne czyszczenie następuje przy starcie i co minutę. Archiwum jest tylko do odczytu. `remaining_hours` to pozostały rzeczywisty czas w godzinach, `expires_local` to data w APP_TZ; `hours` pozostaje nominalną ważnością. Dodanie lub edycja z datą wygaśnięcia w przeszłości jest odrzucane.
 - Jeśli data nie jest podana przy dodaniu, serwer przyjmuje bieżący czas. Format daty: RFC3339 (preferowany, dokładny offset) lub `2026-12-11 14:30` w `APP_TZ`. Daty w pliku zapisujemy w UTC. W niejednoznacznej godzinie zmiany czasu użyj RFC3339.
 - Domyślne czasy konfiguruje `KEY_HOURS` i `MAGIC_HOURS`; wyjątki dla nazw magii w `MAGIC_OVERRIDES_JSON`, np. `{"przykładowy amulet":192}`. To wyłącznie przykładowa wartość, nie ustalenie mechaniki gry. Przy dodaniu ręczne `hours` ma pierwszeństwo. Zmiana konfiguracji nie zmienia wcześniejszych wpisów.
 - Gildia właściciela to `APP_GUILD`. Brak sojuszników oznacza własny przedmiot; dowolna lista (do 15) oznacza wspólny. Powtórzenia i nazwa własnej gildii są usuwane z listy. Gildie są na razie tekstem, nie osobnymi kontami ani ACL.
@@ -514,6 +524,7 @@ Przykłady (dodawanie bez separatorów; przy edit nadal używamy `|`):
 /bot timer add zloty klucz AL,OS | Brokilon - Rusalka
 /bot timer show ID
 /bot timer edit ID | 2026-12-08 21:22 | 120
+/bot timer done ID
 /bot timer delete ID
 ```
 

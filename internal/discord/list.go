@@ -63,6 +63,7 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	type listRow struct {
 		text   string
 		option M
+		key    bool
 	}
 	chunks := [][]listRow{{}}
 	used := 0
@@ -92,7 +93,11 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 		fmt.Fprintf(&row, "Wspólny: %s · Wyjęcie: %s\n", md(short(shared, 80)), md(short(loc, 110)))
 		fmt.Fprintf(&row, "ID: `%s`\n", v.ID)
 		if kind == "archive" {
-			fmt.Fprintf(&row, "↳ %s\n", v.Status)
+			if v.Status == "done" {
+				row.WriteString("✅ **Zrobiony**\n")
+			} else {
+				fmt.Fprintf(&row, "↳ %s\n", v.Status)
+			}
 		}
 		text := row.String()
 		size := len(utf16.Encode([]rune(text)))
@@ -102,7 +107,7 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 			n++
 			used = 0
 		}
-		chunks[n] = append(chunks[n], listRow{text: text, option: M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)}})
+		chunks[n] = append(chunks[n], listRow{text: text, key: v.Kind == "key" && v.Status == "active", option: M{"label": short(k+" | "+v.Name, 100), "value": fmt.Sprintf("%s:%d", v.ID, v.Version), "description": short(v.ID+" | "+v.ExpiresLocal, 100)}})
 		used += size
 	}
 	pages := len(chunks)
@@ -110,10 +115,14 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	var b strings.Builder
 	fmt.Fprintf(&b, "**%s · %d przedmiotów · %d/%d**\nNajbliższe wygaśnięcie na górze · czas serwera\n", title, len(items), page+1, pages)
 	opts := []M{}
+	keys := []M{}
 	for _, row := range chunks[page] {
 		b.WriteString(row.text)
 		if kind != "archive" {
 			opts = append(opts, row.option)
+			if row.key {
+				keys = append(keys, row.option)
+			}
 		}
 	}
 	if len(items) == 0 {
@@ -122,6 +131,11 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 	rows := []M{}
 	if len(opts) > 0 {
 		rows = append(rows, M{"type": 1, "components": []M{{"type": 3, "custom_id": fmt.Sprintf("timer:pick:%s:%d", kind, page), "placeholder": "Edytuj przedmiot…", "options": opts}}})
+	}
+	if len(keys) > 0 {
+		rows = append(rows, M{"type": 1, "components": []M{{
+			"type": 3, "custom_id": "timer:finish", "placeholder": "Oznacz klucz jako zrobiony…", "options": keys,
+		}}})
 	}
 	buttons := []M{}
 	for _, x := range []struct {

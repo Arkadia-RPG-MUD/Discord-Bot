@@ -100,7 +100,7 @@ func TestAccounts(t *testing.T) {
 			t.Fatalf("%s: %d", p, w.Code)
 		}
 	}
-	if w = do("GET", "/account/mudlet", alice, nil, ""); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "PK") {
+	if w = do("GET", "/account/mudlet", alice, nil, ""); w.Code != 302 || w.Header().Get("Location") != "https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet/releases/latest/download/ArkadiaBot.mpackage" {
 		t.Fatal("package", w.Code)
 	}
 	if w = do("GET", "/mobs", alice, nil, ""); w.Code != 200 {

@@ -30,25 +30,41 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-      - name: Checkout tagged package
+      - name: Checkout tagged sources
         uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
-      - name: Verify release artifacts
+      - name: Build and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           version=$(cat VERSION)
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$RELEASE_TAG" == "v$version" ]]
-          [[ $(cat SHA256SUMS) == "$(sha256sum ArkadiaBot.mpackage)" ]]
-          sha256sum --check SHA256SUMS
-          python3 - "$version" <<'PY'
+          repo="$GITHUB_REPOSITORY"
+          tag="$RELEASE_TAG"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -p "$work/new" "$work/existing"
+          install -m 644 VERSION "$work/new/VERSION"
+          legacy=false
+          if [[ -f scripts/build-mudlet-package.py ]]; then
+            # The tagged Lua sources and generator are the only build inputs.
+            python3 scripts/build-mudlet-package.py "$work/new/ArkadiaBot.mpackage"
+          else
+            # Keep manual repair of historical, binary-based tags working.
+            legacy=true
+            [[ $(cat SHA256SUMS) == "$(sha256sum ArkadiaBot.mpackage)" ]]
+            install -m 644 ArkadiaBot.mpackage "$work/new/ArkadiaBot.mpackage"
+          fi
+          python3 - "$work/new/ArkadiaBot.mpackage" "$version" <<'PY'
           import sys, re, zipfile
           from xml.etree import ElementTree as ET
-          version = sys.argv[1]
-          with zipfile.ZipFile('ArkadiaBot.mpackage') as z:
+          path, version = sys.argv[1:]
+          with zipfile.ZipFile(path) as z:
               assert sorted(z.namelist()) == ['ArkadiaBot.xml', 'config.lua']
               assert z.testzip() is None
               manifest = z.read('config.lua').decode()
@@ -57,29 +73,43 @@ jobs:
               assert re.findall(r'^version\s*=\s*"([^"]+)"\s*$', manifest, re.M) == [version]
               assert re.findall(r'^ArkadiaBot\.version\s*=\s*"([^"]+)"\s*$', code, re.M) == [version]
           PY
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          # Create a draft if necessary; also repair an existing incomplete release.
-          repo="$GITHUB_REPOSITORY"
-          tag="$RELEASE_TAG"
+          # Never move a tag or overwrite assets; repair only missing files.
           if ! state=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft); then
             gh release create "$tag" --repo "$repo" --verify-tag --draft \
               --title "ArkadiaBot $tag" --notes "Arkadia Bot Mudlet client $tag."
             state=true
           fi
           assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
           for file in ArkadiaBot.mpackage VERSION SHA256SUMS; do
             if grep -Fxq "$file" <<< "$assets"; then
-              gh release download "$tag" --repo "$repo" --pattern "$file" --dir "$tmp"
-              cmp -- "$file" "$tmp/$file" || { echo "Existing asset differs: $file" >&2; exit 1; }
+              gh release download "$tag" --repo "$repo" --pattern "$file" --dir "$work/existing"
+            fi
+          done
+          if [[ -f "$work/existing/ArkadiaBot.mpackage" ]]; then
+            if [[ "$legacy" == true ]]; then
+              cmp "$work/new/ArkadiaBot.mpackage" "$work/existing/ArkadiaBot.mpackage"
             else
-              gh release upload "$tag" "$file" --repo "$repo"
+              # ZIP compression may differ between runners. Keep the published
+              # bytes if and only if both archive members match tagged sources.
+              python3 - "$work/new/ArkadiaBot.mpackage" "$work/existing/ArkadiaBot.mpackage" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as new, zipfile.ZipFile(sys.argv[2]) as old:
+              names = ['ArkadiaBot.xml', 'config.lua']
+              assert sorted(new.namelist()) == sorted(old.namelist()) == names
+              assert all(new.read(n) == old.read(n) for n in names), 'Existing release package differs from tagged sources'
+          PY
+              cp "$work/existing/ArkadiaBot.mpackage" "$work/new/ArkadiaBot.mpackage"
+            fi
+          fi
+          (cd "$work/new" && sha256sum ArkadiaBot.mpackage > SHA256SUMS)
+          for file in ArkadiaBot.mpackage VERSION SHA256SUMS; do
+            if [[ -f "$work/existing/$file" ]]; then
+              cmp -- "$work/new/$file" "$work/existing/$file" || { echo "Existing asset differs: $file" >&2; exit 1; }
+            fi
+          done
+          for file in ArkadiaBot.mpackage VERSION SHA256SUMS; do
+            if [[ ! -f "$work/existing/$file" ]]; then
+              gh release upload "$tag" "$work/new/$file" --repo "$repo"
             fi
           done
           if [[ "$state" == true ]]; then

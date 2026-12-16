@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Update the source release version consistently and rebuild the embedded package."""
+"""Update the Go and Lua source versions; build artifacts only at release."""
 import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,14 +29,10 @@ def main():
         for name, pattern in FILES.items():
             p = ROOT / name
             p.write_text(re.sub(pattern, lambda m: m[1]+new+m[3], originals[p], flags=re.M))
-        with tempfile.TemporaryDirectory(dir=ROOT/'mudlet') as work:
-            package = Path(work)/'ArkadiaBot.mpackage'
-            subprocess.run([sys.executable,str(ROOT/'scripts/build-mudlet-package.py'),str(package)],check=True)
-            package.replace(ROOT/'mudlet/ArkadiaBot.mpackage')
     except BaseException:
         for p,text in originals.items(): p.write_text(text)
         raise
-    print(f'{old} -> {new}. Commit the two sources and the generated mudlet package together.')
+    print(f'{old} -> {new}. Commit the two source files together; the distribution workflow builds the package.')
 
 
 if __name__ == '__main__':

@@ -8,13 +8,15 @@ REPO=Arkadia-RPG-MUD/arkadia-bot-mudlet
 REMOTE=${MUDLET_REMOTE:-git@github.com:${REPO}.git}
 DEST=${MUDLET_RELEASE_DIR:-"$(dirname "$SOURCE")/arkadia-bot-mudlet"}
 BRANCH=${MUDLET_BRANCH:-master}
-ASSET=ArkadiaBot.mpackage
+sources=(mudlet/arkadia_bot.lua mudlet/arkadia_radar.lua mudlet/arkadia_mob.lua
+         mudlet/arkadia_updater.lua mudlet/arkadia_config.lua scripts/build-mudlet-package.py)
+workflow_path=.github/workflows/release.yml
 # GitHub Actions creates Releases; the publisher only uses Git credentials.
 # --no-release is accepted for compatibility with the earlier publisher.
 if [[ ${1:-} == --no-release ]]; then shift; fi
 [[ $# -eq 0 ]] || { echo 'Usage: publish-mudlet.sh [--no-release]' >&2; exit 2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-for cmd in git python3 sha256sum flock; do command -v "$cmd" >/dev/null || die "Missing: $cmd"; done
+for cmd in git python3 flock; do command -v "$cmd" >/dev/null || die "Missing: $cmd"; done
 WORKFLOW="$SOURCE/scripts/mudlet-release-workflow.yml"
 [[ -f "$WORKFLOW" ]] || die 'Missing GitHub Actions workflow template.'
 git check-ref-format --branch "$BRANCH" >/dev/null || die 'Invalid branch.'
@@ -25,36 +27,23 @@ flock -n 9 || die 'Another Mudlet release is running.'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-# Build only explicit Lua inputs using the existing package generator.
-python3 "$SOURCE/scripts/build-mudlet-package.py" "$work/$ASSET"
-VERSION=$(python3 - "$SOURCE" "$work/$ASSET" <<'PY'
-import re, sys, zipfile
+# Resolve the source version without building any binary package.
+VERSION=$(python3 - "$SOURCE" <<'PYVERSION'
+import re, sys
 from pathlib import Path
-from xml.etree import ElementTree as ET
-src, pkg = Path(sys.argv[1]), Path(sys.argv[2])
-version = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
-values = re.findall(r'^ArkadiaBot\.version\s*=\s*"('+version+r')"\s*$', (src/'mudlet/arkadia_bot.lua').read_text(), re.M)
-if len(values) != 1: sys.exit('Invalid or ambiguous Lua version')
-with zipfile.ZipFile(pkg) as z:
-    if sorted(z.namelist()) != ['ArkadiaBot.xml','config.lua'] or z.testzip() is not None:
-        sys.exit('Invalid package content')
-    manifest = z.read('config.lua').decode()
-    root = ET.fromstring(z.read('ArkadiaBot.xml'))
-    code = root.findtext('./ScriptPackage/Script/script') or ''
-    if not re.search(r'^mpackage\s*=\s*"ArkadiaBot"\s*$', manifest, re.M):
-        sys.exit('Unexpected package name')
-    if re.findall(r'^version\s*=\s*"('+version+r')"\s*$', manifest, re.M) != values:
-        sys.exit('Manifest version differs from Lua version')
-    if re.findall(r'^ArkadiaBot\.version\s*=\s*"('+version+r')"\s*$',code,re.M) != values:
-        sys.exit('Packaged Lua version differs from source')
-print(values[0])
-PY
+src = Path(sys.argv[1])
+v = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+lua = re.findall(r'^ArkadiaBot\.version\s*=\s*"('+v+r')"\s*$', (src/'mudlet/arkadia_bot.lua').read_text(), re.M)
+go = re.findall(r'^const Release\s*=\s*"('+v+r')"\s*$', (src/'internal/buildinfo/info.go').read_text(), re.M)
+if len(lua) != 1 or lua != go:
+    sys.exit('Invalid or different Go and Lua versions')
+print(lua[0])
+PYVERSION
 )
 TAG=v$VERSION
+for file in "${sources[@]}"; do [[ -f "$SOURCE/$file" ]] || die "Missing source: $file"; done
 printf '%s\n' "$VERSION" > "$work/VERSION"
-(cd "$work" && sha256sum "$ASSET" > SHA256SUMS)
-# The asset names stay identical for every Release (stable latest/download URL).
-printf 'Publishing %s to %s (%s)\n' "$TAG" "$REPO" "$BRANCH"
+printf 'Publishing sources for %s to %s (%s)\n' "$TAG" "$REPO" "$BRANCH"
 
 # Clone once, or reuse the dedicated checkout. Never write into source repo.
 if [[ ! -e "$DEST" ]]; then git clone -- "$REMOTE" "$DEST"; fi
@@ -79,24 +68,23 @@ else
   fi
   g symbolic-ref HEAD "refs/heads/$BRANCH"
 fi
-# Normally reject reusing a version. CI retries may accept an existing tag only
-# when its immutable package contents, version and checksum match this source.
+# Retry only if the immutable tag contains exactly the same sources.
 if g show-ref --verify --quiet "refs/tags/$TAG"; then
   [[ ${MUDLET_ALLOW_EXISTING:-0} == 1 ]] || die "Tag $TAG already exists. Bump ArkadiaBot.version; never overwrite a release."
   [[ $(g ls-remote --tags origin "refs/tags/$TAG" | cut -f1) == "$(g rev-parse "refs/tags/$TAG")" ]] || die "Existing tag is not the remote tag."
   g merge-base --is-ancestor "refs/tags/$TAG^{commit}" "$remote_branch" || die "Existing tag is not on distribution branch."
-  mkdir -p "$work/existing"
-  for file in "$ASSET" VERSION SHA256SUMS; do g show "refs/tags/$TAG:$file" > "$work/existing/$file"; done
-  cmp -- "$work/VERSION" "$work/existing/VERSION" || die "Existing tag has a different VERSION."
-  [[ $(cat "$work/existing/SHA256SUMS") == "$(cd "$work/existing" && sha256sum "$ASSET")" ]] || die "Existing tag checksum differs."
-  python3 - "$work/$ASSET" "$work/existing/$ASSET" <<'PYZIP'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as a, zipfile.ZipFile(sys.argv[2]) as b:
-    names = ['ArkadiaBot.xml', 'config.lua']
-    assert sorted(a.namelist()) == sorted(b.namelist()) == names
-    assert all(a.read(n) == b.read(n) for n in names), 'Existing package differs from current source; do not overwrite'
-PYZIP
-  echo "Distribution tag $TAG already contains this version. No duplicate publication."
+  g show "refs/tags/$TAG:VERSION" > "$work/existing-version"
+  cmp -- "$work/VERSION" "$work/existing-version" || die "Existing tag has a different VERSION."
+  for file in "${sources[@]}"; do
+    g show "refs/tags/$TAG:$file" > "$work/existing-file" || die "Existing tag lacks source: $file"
+    cmp -- "$SOURCE/$file" "$work/existing-file" || die "Existing tag differs: $file"
+  done
+  g show "refs/tags/$TAG:$workflow_path" > "$work/existing-workflow"
+  cmp -- "$WORKFLOW" "$work/existing-workflow" || die "Existing tag has a different workflow."
+  if g cat-file -e "refs/tags/$TAG:ArkadiaBot.mpackage" 2>/dev/null || g cat-file -e "refs/tags/$TAG:SHA256SUMS" 2>/dev/null; then
+    die "Existing tag contains legacy generated files; use a new version."
+  fi
+  echo "Distribution tag $TAG already contains these sources. No duplicate publication."
   echo "Check existing Release: https://github.com/$REPO/releases/tag/$TAG"
   exit 0
 fi
@@ -114,21 +102,30 @@ for line in sys.stdin:
             sys.exit("New version must be greater than existing tag " + tag)
 ' "$VERSION"
 
-# Publish only the package, its metadata and the managed release workflow.
-# Include the workflow in the tagged commit, including the first release.
-workflow_path=.github/workflows/release.yml
-for file in "$ASSET" VERSION SHA256SUMS; do install -m 644 "$work/$file" "$DEST/$file"; done
+# Publish source files and version metadata, never a package or its checksum.
+# Remove old generated files in a normal commit, preserving historical tags.
+for file in "${sources[@]}"; do
+  mkdir -p "$DEST/$(dirname "$file")"
+  install -m 644 "$SOURCE/$file" "$DEST/$file"
+done
+install -m 644 "$work/VERSION" "$DEST/VERSION"
 mkdir -p "$DEST/.github/workflows"
 install -m 644 "$WORKFLOW" "$DEST/$workflow_path"
-g add -- "$ASSET" VERSION SHA256SUMS "$workflow_path"
-g diff --cached --quiet && die 'No package changes to commit.'
-g commit -m "Release ArkadiaBot $TAG" -- "$ASSET" VERSION SHA256SUMS "$workflow_path"
+for pattern in '*.mpackage' '/SHA256SUMS'; do
+  if ! grep -Fxq "$pattern" "$DEST/.gitignore" 2>/dev/null; then
+    printf '\n%s\n' "$pattern" >> "$DEST/.gitignore"
+  fi
+done
+g rm --ignore-unmatch -- ArkadiaBot.mpackage SHA256SUMS
+g add -- "${sources[@]}" VERSION "$workflow_path" .gitignore
+g diff --cached --quiet && die 'No source changes to commit.'
+g commit -m "Release ArkadiaBot $TAG (sources)"
 g tag -a "$TAG" -m "ArkadiaBot $TAG"
 # All-or-nothing publication of branch and tag; never force push.
 if ! g push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/$TAG:refs/tags/$TAG"; then
   printf 'Push failed. Local commit and tag retained; review them before retrying.\n' >&2
   exit 1
 fi
-printf 'Tag %s pushed. GitHub Actions will create the Release (check its result).\n' "$TAG"
+printf 'Tag %s pushed. GitHub Actions will build the package and create the Release (check its result).\n' "$TAG"
 printf 'Actions: https://github.com/%s/actions\n' "$REPO"
 printf 'Release: https://github.com/%s/releases/tag/%s\n' "$REPO" "$TAG"

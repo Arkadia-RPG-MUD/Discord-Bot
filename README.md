@@ -1,6 +1,16 @@
-# Arkadia Bot — framework gildii v0.9.6
+# Arkadia Bot — framework gildii v0.9.7
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.7 — wydania Mudleta bez binariów w Git
+
+- W `arkadia-bot` pozostały wyłącznie źródła Lua i generator. Go nie osadza już paczki; lokalny `go build` i bump wersji nie potrzebują pliku mpackage.
+- Pobranie w panelu `/account/mudlet` (GET/HEAD po zalogowaniu) przekierowuje do stałego adresu ostatniego wydania dystrybucyjnego: https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet/releases/latest/download/ArkadiaBot.mpackage.
+- Po pushu na domyślną gałąź workflow wydaje backend (`arkadiabot-linux-amd64`, `VERSION`, `SHA256SUMS`). Następnie GitHub App wysyła do `arkadia-bot-mudlet` wyłącznie pięć źródeł Lua, generator, wersję i workflow. Publikator usuwa z bieżącej gałęzi dystrybucji stary plik `ArkadiaBot.mpackage` i `SHA256SUMS`, jeśli były śledzone. Nie przepisuje historii ani starych tagów.
+- Tag dystrybucyjny uruchamia workflow, który z dokładnie otagowanych źródeł buduje paczkę w katalogu tymczasowym, weryfikuje manifest i zawartość ZIP, oblicza SHA-256 i publikuje trzy assety: `ArkadiaBot.mpackage`, `VERSION`, `SHA256SUMS`. Nie commituje żadnego wygenerowanego pliku. Ponowienie nie nadpisuje istniejących assetów; można uzupełnić brakujące pliki także w historycznych tagach.
+- Patch od v0.9.6 zawiera tylko zmiany tekstowe. Po jego zastosowaniu usuń stary śledzony plik poleceniem `git rm --ignore-unmatch mudlet/ArkadiaBot.mpackage`. Nie generuj go przed commitem. W pełnym ZIP v0.9.7 nie ma tej paczki.
+- `python3 scripts/bump-version.py patch` aktualizuje tylko wersję Go i Lua. Testy: `python3 scripts/test-release.py` (lokalne remotes SHA-1/SHA-256 i symulacja GitHub Release).
+- Opcjonalny lokalny build wyłącznie do testów: `python3 scripts/build-mudlet-package.py /tmp/ArkadiaBot.mpackage`. Nie dodawaj jego wyniku do Git.
 
 ## v0.9.6 — router WWW i Radar w pełnym ekranie
 
@@ -124,7 +134,7 @@ Pliki stanu rejestrów: `<DISCORD_BOARD_STATE>.<channel-id>.json`. Pierwszy star
 ### Instalacja Mudleta
 
 1. Wyłącz stare ręcznie zainstalowane skrypty Arkadia Bot/Radar/Mob Tracker oraz ich alias `/bot` (nie wyłączaj bazowych skryptów Arkadii). Zachowaj prywatny plik wizyt. Usuń poprzedni pakiet ArkadiaBot przed instalacją nowego.
-2. Pobierz `ArkadiaBot.mpackage` z `/account` (przycisk pobrania) lub katalogu `mudlet/` i zainstaluj przez **Package Manager → Install**. Jeden pakiet zawiera Timer, Radar, Mob Tracker, komendy i konfigurację. Nie trzeba edytować Lua.
+2. Pobierz `ArkadiaBot.mpackage` z `/account` (przekierowanie do ostatniego Release w repozytorium dystrybucji) i zainstaluj przez **Package Manager → Install**. Jeden pakiet zawiera Timer, Radar, Mob Tracker, komendy i konfigurację. Nie trzeba edytować Lua.
 3. W lokalnym oknie poleceń Mudleta, w podanej kolejności:
 
 ```text
@@ -577,6 +587,8 @@ Radar ma własny panel uczestników i kontrolki strefy, poziomu, wyszukiwania po
 Katalog WWW i Mudlet mają tylko pole Opis. Publiczny rejestr kluczy Discord wyświetla opis katalogowy bezpośrednio pod nazwą; jeśli go nie ma, pokazuje czerwony symbol i komunikat o uzupełnieniu katalogu. Magia pozostaje bez zmian. Zmiana opisu aktualizuje istniejącą wiadomość przez Board Worker. Dłuższe opisy mogą zmniejszyć liczbę pozycji na stronie, aby zachować limit Discord. Nie nadpisuj roboczego `keys.json` przy wdrożeniu. Starszy pakiet Mudleta nadal obsłuży timery; aktualny pakiet usuwa zbędną kolumnę z katalogu.
 
 ## Dystrybucja Mudlet — GitHub Actions (wariant B)
+
+> Od v0.9.7 publikator wysyła tylko źródła Lua i generator; poniższy opis dotyczy historycznego wariantu B (do v0.9.6).
 
 Uruchom jako właściciel checkoutu `./scripts/publish-mudlet.sh` (Git, Python 3, sha256sum, flock). Wersja pochodzi z `ArkadiaBot.version` w `mudlet/arkadia_bot.lua`. Przed kolejną publikacją podnieś wersję. Skrypt klonuje/aktualizuje sąsiednie repo `arkadia-bot-mudlet`, buduje paczkę, kopiuje `ArkadiaBot.mpackage`, `VERSION`, `SHA256SUMS` i zarządzany workflow `.github/workflows/release.yml`, tworzy commit i tag `vX.Y.Z`, po czym wysyła oba atomowo. Workflow tworzy GitHub Release z trzema załącznikami. Na Ubuntu nie potrzeba `gh` ani osobnego tokenu API.
 

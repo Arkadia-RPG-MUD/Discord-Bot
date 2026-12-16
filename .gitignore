@@ -11,3 +11,6 @@
 /vendor/.radar.*/
 
 /.publish-mudlet.lock
+
+# Generated Mudlet release packages.
+*.mpackage

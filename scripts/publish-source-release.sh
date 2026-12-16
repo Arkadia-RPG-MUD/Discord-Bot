@@ -5,7 +5,7 @@ umask 077
 : "${RELEASE_TAG:?}" "${RELEASE_COMMIT:?}" "${RELEASE_DIR:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 [[ "$(git rev-parse HEAD)" == "$RELEASE_COMMIT" ]]
-files=(arkadiabot-linux-amd64 ArkadiaBot.mpackage VERSION SHA256SUMS)
+files=(arkadiabot-linux-amd64 VERSION SHA256SUMS)
 for file in "${files[@]}"; do [[ -f "$RELEASE_DIR/$file" ]]; done
 [[ "$(cat "$RELEASE_DIR/VERSION")" == "${RELEASE_TAG#v}" ]]
 (cd "$RELEASE_DIR" && sha256sum --check SHA256SUMS)
@@ -41,14 +41,8 @@ done
 if [[ "$complete" == true ]]; then
   [[ "$(cat "$tmp/VERSION")" == "${RELEASE_TAG#v}" ]]
   # Verify exactly the expected checksum lines, avoiding arbitrary paths from the manifest.
-  [[ "$(cat "$tmp/SHA256SUMS")" == "$(cd "$tmp" && sha256sum arkadiabot-linux-amd64 ArkadiaBot.mpackage VERSION)" ]]
-  python3 - "$tmp/ArkadiaBot.mpackage" "$RELEASE_DIR/ArkadiaBot.mpackage" <<'PY'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as old, zipfile.ZipFile(sys.argv[2]) as new:
-    names = ['ArkadiaBot.xml', 'config.lua']
-    assert sorted(old.namelist()) == sorted(new.namelist()) == names
-    assert all(old.read(n) == new.read(n) for n in names), 'Existing Mudlet package differs from tagged source'
-PY
+  [[ "$(cat "$tmp/SHA256SUMS")" == "$(cd "$tmp" && sha256sum arkadiabot-linux-amd64 VERSION)" ]]
+
 else
   # Incomplete release: only upload missing assets, never clobber an existing one.
   for file in "${files[@]}"; do

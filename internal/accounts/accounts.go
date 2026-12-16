@@ -3,7 +3,6 @@ package accounts
 
 import (
 	"arkadia-bot/internal/ui"
-	"arkadia-bot/mudlet"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -453,13 +451,10 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 				http.Error(w, "GET required", 405)
 				return
 			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("Content-Disposition", `attachment; filename="ArkadiaBot.mpackage"`)
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Content-Length", strconv.Itoa(len(mudlet.Package)))
-			if r.Method == "GET" {
-				w.Write(mudlet.Package)
-			}
+			// The package is built only by the distribution Release workflow.
+			// Do not embed or proxy the binary in the Go service.
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			http.Redirect(w, r, "https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet/releases/latest/download/ArkadiaBot.mpackage", http.StatusFound)
 			return
 		case "/account/copy.js":
 			if r.Method != "GET" {

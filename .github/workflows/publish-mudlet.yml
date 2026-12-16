@@ -51,15 +51,6 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p "$RELEASE_DIR"
-          python3 scripts/build-mudlet-package.py "$RELEASE_DIR/ArkadiaBot.mpackage"
-          # The embedded package must contain exactly the source being released.
-          python3 - "$RELEASE_DIR/ArkadiaBot.mpackage" mudlet/ArkadiaBot.mpackage <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as generated, zipfile.ZipFile(sys.argv[2]) as committed:
-              names = ['ArkadiaBot.xml', 'config.lua']
-              assert sorted(generated.namelist()) == sorted(committed.namelist()) == names
-              assert all(generated.read(n) == committed.read(n) for n in names), 'Rebuild and commit mudlet/ArkadiaBot.mpackage'
-          PY
           go test ./...
           node internal/ui/ui_test.cjs
           node internal/radar/radar_test.cjs
@@ -67,7 +58,7 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RELEASE_DIR/arkadiabot-linux-amd64" ./cmd/arkadiabot
           "$RELEASE_DIR/arkadiabot-linux-amd64" --version
           printf '%s\n' "$VERSION" > "$RELEASE_DIR/VERSION"
-          (cd "$RELEASE_DIR" && sha256sum arkadiabot-linux-amd64 ArkadiaBot.mpackage VERSION > SHA256SUMS)
+          (cd "$RELEASE_DIR" && sha256sum arkadiabot-linux-amd64 VERSION > SHA256SUMS)
       - name: Tag and publish Arkadia Bot release
         if: steps.release.outputs.publish == 'true'
         shell: bash
@@ -88,7 +79,7 @@ jobs:
           repositories: arkadia-bot-mudlet
           permission-contents: write
           permission-workflows: write
-      - name: Build and publish Mudlet package and tag
+      - name: Publish Mudlet sources and tag
         if: steps.release.outputs.publish == 'true'
         shell: bash
         env:

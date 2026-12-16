@@ -50,9 +50,10 @@ assert(u.sha256('')=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b78
 assert(u.sha256('abc')=='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
 if mode=='missing' or mode=='broken' then assert(u.hashBackend()=='Lua') end
 assert(u.sha256(string.rep('a',1000))=='41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3')
-local f=assert(io.open('mudlet/ArkadiaBot.mpackage','rb'));local package=f:read('*a');f:close()
+local package='PK\003\004mock package for updater tests'
+if arg[4] then local f=assert(io.open(arg[4],'rb'));package=f:read('*a');f:close() end
 local sum=u.sha256(package)..'  ArkadiaBot.mpackage\n'
-if arg[2] then assert(u.sha256(package)==arg[2]) end
+if arg[2] and arg[2]~='' then assert(u.sha256(package)==arg[2]) end
 assert(#downloads==0);fire('sysLoadEvent',false);assert(#downloads==0)
 fire('sysLoadEvent',true);assert(#downloads==1);fire('sysLoadEvent',true);assert(#downloads==1)
 reply('0.9.0\n','latest/download/VERSION');assert(removed==0 and u.latest=='0.9.0' and u.checkedAt and u.lastResult)

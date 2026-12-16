@@ -96,7 +96,7 @@ func TestAccounts(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"/timer", "/radar", "/admin", "/admin/mobs", "/radar/vendor/test.js", "/api/v1/map/players"} {
-		if w = do("GET", p, alice, nil, ""); w.Code != 404 {
+		if w = do("GET", p, alice, nil, ""); w.Code != 403 {
 			t.Fatalf("%s: %d", p, w.Code)
 		}
 	}
@@ -133,7 +133,7 @@ func TestAccounts(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if w = do("GET", "/mobs", alice, nil, ""); w.Code != 404 {
+	if w = do("GET", "/mobs", alice, nil, ""); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 	if w = do("GET", "/api/v1/mob/state", nil, nil, token); w.Code != 404 {

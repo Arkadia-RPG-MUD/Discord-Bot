@@ -6,9 +6,59 @@ const palette = ['#ffd166','#5eead4','#93c5fd','#f9a8d4','#c4b5fd','#fb923c','#b
 function color(name) { let hash=0; for(const c of name) hash=(Math.imul(hash,31)+c.codePointAt(0))>>>0; return palette[hash%palette.length]; }
 async function request(path, init={}) {
  const r=await fetch(path,{cache:'no-store',credentials:'same-origin',...init});
+ if(r.redirected && new URL(r.url, location.href).pathname==='/login'){
+  location.assign('/login');throw Error('Sesja wygasła');
+ }
  if(!r.ok) throw Error(`HTTP ${r.status}`); return r;
 }
 async function get(path) { return (await request(path)).json(); }
+// Keep the renderer mounted when switching screen modes. A fixed-position
+// workspace is also usable on browsers that reject/omit the Fullscreen API.
+function enableFullscreen(workspace,button,refresh){
+ let pending=false,expanded=false;
+ const siblings=[...document.body.children].filter(el=>el!==workspace);
+ const previousInert=new Map();
+ function isActive(){return document.fullscreenElement===workspace||expanded;}
+ function sync(){
+  const active=isActive();
+  button.textContent=active?'Zakończ pełny ekran':'Pełny ekran';
+  button.setAttribute('aria-pressed',String(active));
+  requestAnimationFrame(()=>requestAnimationFrame(refresh));
+ }
+ function setExpanded(value){
+  expanded=value;
+  workspace.classList.toggle('is-expanded',value);
+  document.body.classList.toggle('radar-expanded',value);
+  for(const el of siblings){
+   if(value){previousInert.set(el,el.inert);el.inert=true;}
+   else if(previousInert.has(el)){el.inert=previousInert.get(el);previousInert.delete(el);}
+  }
+  sync();
+ }
+ button.hidden=false;
+ button.addEventListener('click',async()=>{
+  if(pending)return;pending=true;
+  try{
+   if(document.fullscreenElement===workspace){
+    await document.exitFullscreen();
+   }else if(expanded){
+    setExpanded(false);
+   }else{
+    try{
+     if(!workspace.requestFullscreen)throw Error('Fullscreen API unavailable');
+     await workspace.requestFullscreen();
+    }catch{
+     if(!document.fullscreenElement)setExpanded(true);
+    }
+   }
+  }catch(e){console.warn('Nie można zmienić trybu pełnoekranowego',e);}
+  finally{pending=false;sync();}
+ });
+ document.addEventListener('fullscreenchange',sync);
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&expanded){setExpanded(false);button.focus();e.preventDefault();}
+ });
+}
 function options(el, values) { el.replaceChildren(...values.map(([id,label])=>new Option(label,id))); }
 function areaByID(id) { return areas.find(a=>a.id===Number(id)); }
 function levels(z) {
@@ -112,5 +162,9 @@ async function tick(){
 $('area').onchange=()=>{$('follow').checked=false;levels();showArea(Number($('area').value),Number($('level').value));};$('level').onchange=()=>{$('follow').checked=false;showArea(Number($('area').value),Number($('level').value));};
 $('follow').onchange=()=>{lastFollowRoom=0;follow();};$('fit').onclick=()=>renderer?.fitArea();$('plus').onclick=()=>renderer?.zoomToCenter(renderer.getZoom()*1.25);$('minus').onclick=()=>renderer?.zoomToCenter(renderer.getZoom()/1.25);
 $('find').onclick=()=>{if(!centerRoom(Number($('room-id').value),true))$('detail').textContent='Nie znaleziono lokacji.';};$('room-id').onkeydown=e=>{if(e.key==='Enter')$('find').click();};
-$('update-map').onclick=async()=>{if(busy)return;busy=true;$('update-map').disabled=true;try{const r=await fetch('/radar/admin/update',{method:'POST',credentials:'same-origin',headers:{'X-Arkadia-Map-Update':'1'}});if(r.status!==202&&r.status!==409)throw Error('HTTP '+r.status);failedHash='';$('update-status').textContent='Aktualizacja zlecona...';}catch(e){$('update-status').textContent='Nie można rozpocząć aktualizacji: '+e.message;$('update-map').disabled=false;}finally{busy=false;}};
+$('update-map').onclick=async()=>{if(busy)return;busy=true;$('update-map').disabled=true;try{const r=await fetch('/radar/admin/update',{method:'POST',credentials:'same-origin',headers:{'X-Arkadia-Map-Update':'1'}});if(r.redirected&&new URL(r.url,location.href).pathname==='/login'){location.assign('/login');return;}if(r.status!==202&&r.status!==409)throw Error('HTTP '+r.status);failedHash='';$('update-status').textContent='Aktualizacja zlecona...';}catch(e){$('update-status').textContent='Nie można rozpocząć aktualizacji: '+e.message;$('update-map').disabled=false;}finally{busy=false;}};
+enableFullscreen($('radar-workspace'),$('fullscreen-toggle'),()=>{
+ // The existing canvas/reader and selected player are retained.
+ window.dispatchEvent(new Event('resize'));overlay?.invalidate();
+});
 tick();

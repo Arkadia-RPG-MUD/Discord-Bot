@@ -117,8 +117,12 @@ func (h Handler) web(w http.ResponseWriter, r *http.Request) {
 	u, p, ok := r.BasicAuth()
 	principal, accountOK := accounts.Principal(r)
 	if h.Accounts != nil {
-		if !accountOK || !h.Accounts.Can(principal, "timer") {
-			http.NotFound(w, r)
+		if !accountOK {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if !h.Accounts.Can(principal, "timer") {
+			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
 		u = principal.Name

@@ -250,8 +250,16 @@ func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	admin := ok && s.isAdmin(u, p)
 	principal, accountOK := accounts.Principal(r)
 	if s.cfg.AccountMode {
-		admin = accountOK && principal.Admin
-		ok = accountOK && principal.Can("map")
+		if !accountOK {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if !principal.Can("map") || (r.URL.Path == "/radar/admin" && !principal.Admin) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		admin = principal.Admin
+		ok = true
 	}
 	if r.URL.Path == "/radar/admin" && !admin {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia map administration"`)

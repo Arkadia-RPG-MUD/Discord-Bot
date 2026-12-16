@@ -324,13 +324,17 @@ func (s *Service) change(r *http.Request) error {
 func (s *Service) web(w http.ResponseWriter, r *http.Request) {
 	u, ok := accounts.Principal(r)
 	admin := ok && u.Admin && r.URL.Path == "/admin/mobs"
-	if !ok || !u.Can("mob") || r.URL.Path == "/admin/mobs" && !admin {
-		http.NotFound(w, r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if !u.Can("mob") || r.URL.Path == "/admin/mobs" && !admin {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	if r.Method == "POST" {
 		if !admin {
-			http.NotFound(w, r)
+			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
 		if e := s.change(r); e != nil {

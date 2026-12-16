@@ -49,14 +49,14 @@ func TestDiscordSettingsAdminAndPersistence(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	if w := do("GET", "alice-cookie", nil); w.Code != 404 {
+	if w := do("GET", "alice-cookie", nil); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 	if w := do("GET", "admin-cookie", nil); w.Code != 200 || !strings.Contains(w.Body.String(), d.MagicChannel) {
 		t.Fatal(w.Code, w.Body)
 	}
 	f := url.Values{"csrf": {"csrf"}, "guild": {d.Guild}, "roles": {d.Roles}, "key": {d.KeyChannel}, "magic": {d.MagicChannel}, "reminder": {"1307064927529467976"}, "public": {"on"}}
-	if w := do("POST", "alice-cookie", f); w.Code != 404 {
+	if w := do("POST", "alice-cookie", f); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 	if w := do("POST", "admin-cookie", f); w.Code != 200 {

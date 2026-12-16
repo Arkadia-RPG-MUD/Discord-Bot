@@ -1,6 +1,14 @@
-# Arkadia Bot — framework gildii v0.9.5
+# Arkadia Bot — framework gildii v0.9.6
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.9.6 — router WWW i Radar w pełnym ekranie
+
+- Router najpierw sprawdza sesję dla wszystkich ścieżek WWW, także nieznanych adresów i żądań POST. Bez ważnej sesji zwraca 303 do `/login` (bez ponawiania POST).
+- Po zalogowaniu: 403 Forbidden dla istniejącej ścieżki bez uprawnień, 404 Not Found dla nieznanej ścieżki lub globalnie wyłączonego modułu. Niedostępne moduły nadal nie pojawiają się w menu. Dla dynamicznych plików Radaru autoryzacja poprzedza sprawdzenie pliku na dysku.
+- Strona logowania i jej zasoby oraz `/healthz`, `/version` i podpisywane żądania Discorda pozostają publicznie osiągalne. API Mudleta nadal wymaga Bearer tokenu i zachowuje dotychczasowe kody 401/404. API odczytu Radaru używa sesji przeglądarki.
+- Radar: przycisk **Pełny ekran** w pasku narzędzi. W trybie pełnoekranowym pozostają mapa, lista graczy, wybór strefy, wyszukiwanie i zoom. Wyjście tym samym przyciskiem lub Esc. Jeśli natywny Fullscreen API jest niedostępny, używany jest widok na całe okno. Aktualizacje pozycji trwają bez przeładowywania mapy.
+- Testy regresji routera w Go, pełnego ekranu oraz warstwy mapy w `node internal/radar/radar_test.cjs`. Brak zmian danych i protokołu Mudleta.
 
 ## v0.9.5 — spójne menu WWW
 
@@ -158,7 +166,7 @@ Zrób prywatną kopię `.env` i `data/`, w szczególności `accounts.json`, `tim
 
 `/` menu modułów widocznych dla danego konta; `/timer` timery i katalog kluczy; `/radar` mapa; `/mobs` katalog mobów; `/account` własne konto, zmiana hasła, generowanie/unieważnianie tokenów; `/admin` administracja kontami, uprawnieniami i tokenami; `/admin/mobs` zarządzanie lokalizacjami i regułami.
 
-Odmowa dostępu do modułu dla zalogowanego użytkownika zwraca 404; brak prawdziwego tokenu dla API zwraca 401. Token dziedziczy aktualne uprawnienia konta na każdym żądaniu. Hasła są zapisywane jako PBKDF2-HMAC-SHA256 (600000 iteracji, losowa sól), tokeny jako SHA-256 losowego 256-bitowego sekretu; sekret wyświetlany tylko przy generowaniu. Sesje przechowywane są w RAM, wygasają po 12 h lub restarcie. Zmiana własnego hasła kończy sesje, lecz nie unieważnia indywidualnych tokenów; reset przez administratora i wyłączenie konta unieważniają tokeny. Formularze mają kontrolę pochodzenia i CSRF. Administrator ma wszystkie włączone moduły. Pierwsze konto admina nie może zostać wyłączone w WWW. Kopia accounts.json jest niezbędna dla odzyskania kont; zmiana WEB_PASSWORD po bootstrapie nie resetuje hasła.
+WWW: bez ważnej sesji 303 do /login, brak uprawnień do istniejącego zasobu 403, nieznana ścieżka lub moduł globalnie wyłączony 404. API Mudleta nadal zwraca 401 bez prawidłowego tokenu i 404 przy braku uprawnień. Token dziedziczy aktualne uprawnienia konta na każdym żądaniu. Hasła są zapisywane jako PBKDF2-HMAC-SHA256 (600000 iteracji, losowa sól), tokeny jako SHA-256 losowego 256-bitowego sekretu; sekret wyświetlany tylko przy generowaniu. Sesje przechowywane są w RAM, wygasają po 12 h lub restarcie. Zmiana własnego hasła kończy sesje, lecz nie unieważnia indywidualnych tokenów; reset przez administratora i wyłączenie konta unieważniają tokeny. Formularze mają kontrolę pochodzenia i CSRF. Administrator ma wszystkie włączone moduły. Pierwsze konto admina nie może zostać wyłączone w WWW. Kopia accounts.json jest niezbędna dla odzyskania kont; zmiana WEB_PASSWORD po bootstrapie nie resetuje hasła.
 
 ### Mob Tracker
 

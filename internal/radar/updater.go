@@ -357,7 +357,15 @@ func (s *Service) updateHTTP(w http.ResponseWriter, r *http.Request) {
 	admin := ok && s.isAdmin(u, p)
 	if s.cfg.AccountMode {
 		a, valid := accounts.Principal(r)
-		admin = valid && a.Admin && a.Can("map")
+		if !valid {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if !a.Admin || !a.Can("map") {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		admin = true
 	}
 	if !admin {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Arkadia map administration"`)

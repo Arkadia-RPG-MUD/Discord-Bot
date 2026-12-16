@@ -281,8 +281,8 @@ func (s *Store) session(r *http.Request) (User, loginSession, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.sessions[hash(c.Value)]
-	u := s.users[v.Name]
-	if !ok || u.Disabled || !time.Now().Before(v.Until) {
+	u, exists := s.users[v.Name]
+	if !ok || !exists || u.Disabled || !time.Now().Before(v.Until) {
 		return User{}, loginSession{}, false
 	}
 	return u, v, true
@@ -414,14 +414,13 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		}
 		u, v, ok := s.session(r)
 		if !ok {
-			if p == "/" || p == "/account" {
-				http.Redirect(w, r, "/login", 303)
-			} else {
-				http.NotFound(w, r)
-			}
+			// All browser routes, including unknown URLs, require a session
+			// before revealing route or permission information.
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 		r = withUser(r, u)
+		r = r.WithContext(context.WithValue(r.Context(), csrfKey{}, v.CSRF))
 		r = s.withNavigation(r, u, v)
 		switch p {
 		case "/logout":
@@ -439,8 +438,12 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 			s.account(w, r, u, v)
 			return
 		case "/admin/discord":
-			if !u.Admin || s.Discord == nil {
+			if s.Discord == nil {
 				http.NotFound(w, r)
+				return
+			}
+			if !u.Admin {
+				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
 			s.discordPage(w, r, v)
@@ -468,7 +471,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 			return
 		case "/admin":
 			if !u.Admin {
-				http.NotFound(w, r)
+				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
 			s.admin(w, r, u, v)
@@ -476,34 +479,16 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		case "/":
 			s.home(w, r, u, v)
 			return
-		case "/timer":
-			if !s.Can(u, "timer") {
-				http.NotFound(w, r)
-				return
-			}
-		case "/mobs":
-			if !s.Can(u, "mob") {
-				http.NotFound(w, r)
-				return
-			}
-		case "/admin/mobs":
-			if !u.Admin || !s.Can(u, "mob") {
-				http.NotFound(w, r)
-				return
-			}
-		case "/radar/admin", "/radar/admin/update":
-			if !u.Admin || !s.Can(u, "map") {
-				http.NotFound(w, r)
-				return
-			}
 		default:
-			if strings.HasPrefix(p, "/radar/") || p == "/radar" || strings.HasPrefix(p, "/api/v1/map/") {
-				if !s.Can(u, "map") {
-					http.NotFound(w, r)
-					return
-				}
-			} else {
+			// Only known web routes inherit module permissions. A typo such
+			// as /radar/unknown is not a protected Radar page.
+			module, admin, exists := webRoute(p)
+			if !exists || !s.enabled[module] {
 				http.NotFound(w, r)
+				return
+			}
+			if !s.Can(u, module) || (admin && !u.Admin) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
 		}
@@ -530,14 +515,36 @@ func CSRF(r *http.Request) string { v, _ := r.Context().Value(csrfKey{}).(string
 type csrfKey struct{}
 
 func (s *Store) Wrap(next http.Handler) http.Handler {
-	return s.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, v, ok := s.session(r)
-		if ok {
-			r = r.WithContext(context.WithValue(r.Context(), csrfKey{}, v.CSRF))
-		}
-		next.ServeHTTP(w, r)
-	}))
+	return s.Middleware(next)
 }
+
+// webRoute enumerates the browser endpoints registered by Timer, Mob Tracker
+// and Radar. The vendor subtree is a dynamic file route; Radar checks the file
+// itself after authorization and responds 404 for missing files.
+func webRoute(path string) (module string, admin bool, exists bool) {
+	switch path {
+	case "/timer":
+		return "timer", false, true
+	case "/mobs":
+		return "mob", false, true
+	case "/admin/mobs":
+		return "mob", true, true
+	case "/radar/admin", "/radar/admin/update":
+		return "map", true, true
+	case "/radar", "/radar/", "/radar/radar.js", "/radar/radar.css",
+		"/radar/menu.css", "/radar/map_master3.dat", "/api/v1/map/status", "/api/v1/map/players":
+		return "map", false, true
+	}
+	if strings.HasPrefix(path, "/radar/vendor/") {
+		rel := strings.TrimPrefix(path, "/radar/vendor/")
+		if filepath.IsLocal(rel) && filepath.ToSlash(filepath.Clean(rel)) == rel &&
+			(strings.HasSuffix(rel, ".js") || strings.HasSuffix(rel, ".mjs")) {
+			return "map", false, true
+		}
+	}
+	return "", false, false
+}
+
 func parse(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != "POST" {
 		http.Error(w, "POST required", 405)
@@ -696,7 +703,7 @@ func (s *Store) admin(w http.ResponseWriter, r *http.Request, actor User, v logi
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if a := s.users[strings.ToLower(actor.Name)]; !a.Admin || a.Disabled {
-			http.NotFound(w, r)
+			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
 		u, exists := s.users[key]

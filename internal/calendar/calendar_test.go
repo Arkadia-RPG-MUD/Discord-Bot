@@ -5,7 +5,7 @@ func TestCalendarsAndParser(t *testing.T){
  for _,x:=range []struct{d,line string;day,hour int}{
  {"ishtar","Jest w przyblizeniu siodma poznym wieczorem, po zachodzie slonca, trzydziesty dzien pory Velen (wczesna jesien) wedlug rachuby czasu Starszego Ludu.",345,19},
  {"ishtar","Jest w przyblizeniu piata rano, dwudziesty drugi dzien pory Blathe wedlug rachuby czasu Starszego Ludu.",202,5},
- {"ishtar","Jest w przyblizeniu osma wieczorem, dzien Belleteyn wedlug rachuby czasu Starszego Ludu.",180,20},
+ {"ishtar","Jest w przyblizeniu osma wieczorem, dzien Belleteyn wedlug rachuby czasu Starszego Ludu.",181,20},
  {"imperium","Jest w przyblizeniu polnoc, dzien Hexenstag wedlug Kalendarza Imperialnego.",1,0},
  {"imperium","Jest w przyblizeniu druga po poludniu, trzydziesty trzeci dzien miesiaca Sigmarzeit wedlug Kalendarza Imperialnego.",133,14},
  {"imperium","Jest w przybliżeniu szósta rano, trzeci dzien miesiaca Nachhexen wedlug Kalendarza Imperialnego.",4,6},

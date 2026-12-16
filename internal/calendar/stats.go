@@ -19,6 +19,9 @@ type SyncStats struct {
  Pending int64 `json:"pending"`
  Rejected int64 `json:"rejected"`
  Conflicts int64 `json:"conflicts"`
+ HourMismatch int64 `json:"hour_mismatch"`
+ DateMismatch int64 `json:"date_mismatch"`
+ HolidayAmbiguity int64 `json:"holiday_ambiguity"`
  Recalibrations int64 `json:"recalibrations"`
  DawnLocks int64 `json:"dawn_locks"`
  DuskLocks int64 `json:"dusk_locks"`
@@ -43,11 +46,14 @@ func (st *SyncStats) recordLock(a Anchor, prior Anchor, hadPrior bool, cycle int
  if a.EdgeKind=="dawn"{st.DawnLocks++}else{st.DuskLocks++}
  st.LastLock=a.EdgeAt
  if hadPrior {
-  correction:=delta(a.Phase,prior.phase(a.At,cycle),cycle)
-  st.Corrections++
-  st.LastCorrection=correction
-  st.SumAbsCorrection+=abs(correction)
-  st.MaxAbsCorrection=max(st.MaxAbsCorrection,abs(correction))
-  st.MeanAbsCorrection=float64(st.SumAbsCorrection)/float64(st.Corrections)
+  st.recordCorrection(delta(a.Phase,prior.phase(a.At,cycle),cycle))
  }
+}
+
+func (st *SyncStats) recordCorrection(correction int64) {
+ st.Corrections++
+ st.LastCorrection=correction
+ st.SumAbsCorrection+=abs(correction)
+ st.MaxAbsCorrection=max(st.MaxAbsCorrection,abs(correction))
+ st.MeanAbsCorrection=float64(st.SumAbsCorrection)/float64(st.Corrections)
 }

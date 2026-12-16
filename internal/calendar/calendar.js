@@ -126,6 +126,8 @@
     stat("accepted",[num("accepted"),num("duplicates")].join(" / "));
     stat("rejected",[num("pending"),num("rejected")].join(" / "));
     stat("conflicts",num("conflicts")+" / "+num("recalibrations"));
+    stat("mismatches",num("hour_mismatch")+" / "+num("date_mismatch"));
+    stat("holiday-ambiguity",num("holiday_ambiguity"));
     stat("locks",[num("dawn_locks"),num("dusk_locks")].join(" / "));
     stat("last-lock",st.last_lock_at?dateTime(st.last_lock_at):"—");
     stat("corrections",num("corrections"));
@@ -157,7 +159,9 @@
       if (!card.model) continue;
       const c = clock(card.model, now), el = card.el;
       put(el.querySelector("[data-clock]"), c.hour);
-      put(el.querySelector("[data-date]"), c.date);
+      put(el.querySelector("[data-date]"), c.date+(card.model.view.date_uncertain ? " (?)" : ""));
+      const lockAge=Number(card.model.view.lock_uptime_seconds)||0;
+      put(el.querySelector('[data-stat="lock-uptime"]'), (c.status==="locked"||c.status==="holdover") ? solarRemaining(lockAge+Math.max(0,c.serverTime-card.model.view.server_now)) : "—");
       const status = el.querySelector("[data-status]");
       put(status, labels[c.status] || c.status);
       status.className = "pill " + (c.status === "locked" ? "ok" : "warn");

@@ -66,7 +66,7 @@ local function reportError(err,status,manual)
   if status==401 or status==403 or status==404 then K.stop();say("Synchronizacja zatrzymana. Sprawdz /bot config test.") end
 end
 local function statusLine(v)
-  local text=(label[v.status] or "NIEZNANY")..(v.date and v.date~="" and (" | "..v.date.." "..v.hour.." IG") or "")
+  local text=(label[v.status] or "NIEZNANY")..(v.date and v.date~="" and (" | "..v.date..(v.date_uncertain and " (?)" or "").." "..v.hour.." IG") or "")
   if v.status=="approximate" and type(v.uncertainty_seconds)=="number" and v.uncertainty_seconds>0 then text=text.." | do "..v.uncertainty_seconds.."s RL" end
   return text
 end
@@ -76,6 +76,8 @@ local function showStats(v)
   local function num(k) return tonumber(st[k]) or 0 end
   say("Statystyki "..v.domain.." | obserwacje: "..num("observations").." (czas: "..num("dates")..", GMCP: "..num("gmcp")..")")
   say("Przyjete: "..num("accepted").." | duplikaty: "..num("duplicates").." | oczekujace: "..num("pending").." | odrzucone: "..num("rejected").." | konflikty: "..num("conflicts").." | rekalibracje: "..num("recalibrations"))
+  say("Rozbieznosci godzin: "..num("hour_mismatch").." | dat: "..num("date_mismatch").." | niejednoznaczne swieta: "..num("holiday_ambiguity"))
+  if v.status=="locked" or v.status=="holdover" then say("Ciagly LOCK/HOLDOVER: "..math.floor((tonumber(v.lock_uptime_seconds) or 0)/60).." min RL") end
   say("LOCK jasno: "..num("dawn_locks").." | ciemno: "..num("dusk_locks").." | korekty: "..num("corrections"))
   if num("last_lock_at")>0 then say("Ostatni nowy LOCK: "..math.max(0,math.floor(((v.server_now or 0)-num("last_lock_at"))/60)).." min temu") end
   if num("corrections")>0 then
@@ -186,7 +188,7 @@ function K.clockState(d,now,displaySky)
   local h=math.floor(minute/60)
   if daylight==nil then daylight=h>=today.light and h<today.dark end
   local part=daylight and (h==today.dusk and "Zmierzch" or "Dzien") or (h==today.dawn and "Wschod" or "Noc")
-  return {status=status,date=date,day=dayIndex+1,yearDays=days,part=part,season=season,source=source,
+  return {status=status,date=date..(v.date_uncertain and " (?)" or ""),day=dayIndex+1,yearDays=days,part=part,season=season,source=source,
     hour=pad(h)..":"..pad(minute%60),daylight=daylight,dawn=solar("dawn"),dusk=solar("dusk"),light=solar("light"),dark=solar("dark")}
 
 end

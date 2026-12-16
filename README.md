@@ -1,6 +1,13 @@
-# Arkadia Bot — framework gildii v0.10.9
+# Arkadia Bot — framework gildii v0.10.10
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.10 — daty świąteczne i stabilność LOCK
+
+- Ishtar: nazwa święta nie jest datą. Noc przed północą przypada na ostatni dzień poprzedniej pory, po północy oraz dzień świąteczny na pierwszy dzień kolejnej pory (Saovine: 45 Velen / 1 Saovine). Wszystkie osiem świąt korzysta z tej samej reguły. Nietypowa godzina nocy i niepotwierdzone daty świąteczne Imperium są traktowane ostrożnie.
+- Przy niejednoznacznej dacie zgodna godzina nie zmienia kotwicy ani LOCK; rozbieżna godzina unieważnia LOCK, ale data pozostaje orientacyjna, aż do jednoznacznej odpowiedzi `czas`. Bez kotwicy taki pomiar nie tworzy daty. GMCP nie uczy tabeli jasności z niepotwierdzonej daty.
+- `/kal stats` i WWW pokazują osobne liczniki różnic dat i godzin, niejednoznacznych świąt i czas ciągłej synchronizacji (łącznie z HOLDOVER). Statystyki korekt obejmują teraz także rekalibrację przez `czas`; wcześniej rejestrowały tylko korekty GMCP. Nowe liczniki zaczynają się od zera, a stara kotwica zachowuje ostatni znany moment LOCK.
+- Wdrożenie nie resetuje danych. Jeżeli wcześniejszy błąd przesunął datę, po aktualizacji backendu wykonaj ręcznie `czas` (lub kliknij zegarek), aby potwierdzić poprawną datę; w razie korekty następne przejście GMCP odtworzy LOCK. Zapisane wcześniej próbki tabeli jasności pozostają bez zmian — błędnych historycznych obserwacji nie da się wiarygodnie odtworzyć z agregatów.
 
 ## v0.10.9 — Zrobiony
 

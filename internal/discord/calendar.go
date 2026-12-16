@@ -57,6 +57,9 @@ func clockEmbed(name string, v calendar.View) M {
 	var description []string
 	if v.Date != "" {
 		date := v.Date
+		if v.DateUncertain {
+			date += " (orientacyjna)"
+		}
 		if v.Season != "" {
 			date += "   ·   " + v.Season
 		}
@@ -111,7 +114,11 @@ func clockEmbed(name string, v calendar.View) M {
 	}
 	switch v.Status {
 	case "desync", "conflict":
-		status += "\nMinuty przybliżone do kolejnej zmiany jasności."
+		if v.DateUncertain {
+			status += "\nPotrzebna jednoznaczna data z `czas` przed ponownym LOCK."
+		} else {
+			status += "\nMinuty przybliżone do kolejnej zmiany jasności."
+		}
 	case "stale":
 		status += "\nOdśwież czas w Mudlecie przez `/kal sync`."
 	}

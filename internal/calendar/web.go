@@ -51,6 +51,9 @@ var page=template.Must(template.New("calendar").Funcs(template.FuncMap{"status":
 <dt>Przyjęte / duplikaty</dt><dd data-stat="accepted">{{.Stats.Accepted}} / {{.Stats.Duplicates}}</dd>
 <dt>Oczekujące / odrzucone</dt><dd data-stat="rejected">{{.Stats.Pending}} / {{.Stats.Rejected}}</dd>
 <dt>Rozbieżności / rekalibracje</dt><dd data-stat="conflicts">{{.Stats.Conflicts}} / {{.Stats.Recalibrations}}</dd>
+<dt>Rozbieżności: godzina / data</dt><dd data-stat="mismatches">{{.Stats.HourMismatch}} / {{.Stats.DateMismatch}}</dd>
+<dt>Niejednoznaczne święta</dt><dd data-stat="holiday-ambiguity">{{.Stats.HolidayAmbiguity}}</dd>
+<dt>Czas ciągłej synchronizacji (LOCK/HOLDOVER)</dt><dd data-stat="lock-uptime">{{.LockUptime}} s RL</dd>
 <dt>LOCK: jasno / ciemno</dt><dd data-stat="locks">{{.Stats.DawnLocks}} / {{.Stats.DuskLocks}}</dd>
 <dt>Ostatni nowy LOCK</dt><dd data-stat="last-lock">{{if .Stats.LastLock}}<time data-epoch="{{.Stats.LastLock}}">{{.Stats.LastLock}}</time>{{else}}—{{end}}</dd>
 <dt>Korekty zegara</dt><dd data-stat="corrections">{{.Stats.Corrections}}</dd>

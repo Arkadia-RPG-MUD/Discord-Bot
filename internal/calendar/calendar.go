@@ -148,7 +148,6 @@ func (s *Service) view(d string, now int64) View {
  if a.Conflict!=0&&a.Conflict>=a.Checked {v.Status="conflict";v.Uncertainty=a.Radius;v.Note="Wykryto starsza rozbieznosc. Wpisz czas, aby skalibrowac zegar od nowa."}
  if now-a.Checked>staleAfter||(a.EdgeAt==0&&now-a.DateChecked>dateStaleAfter)||now<a.Checked {v.Status="stale";v.Uncertainty=a.Radius;v.Note="Prognoza z nieaktualnej kotwicy. Potrzebna nowa obserwacja daty."}
  v.Solar=s.solar(d,phase,now)
- if v.Daylight==""{v.Daylight="night";if v.Solar.Daylight{v.Daylight="day"};v.DaylightSource="forecast"}
  v.Events=s.events(d,phase,now)
  return v
 }

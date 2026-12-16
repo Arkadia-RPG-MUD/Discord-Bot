@@ -138,14 +138,14 @@ func TestSolarNextSeasonAndYear(t *testing.T) {
  now:=int64(1800000000)
  // Exactly at sunset on the final day of Saovine, next events use Yule.
  v:=s.solar("ishtar",44*daySeconds+17*hourSeconds,now)
- if v.Daylight||v.Dawn.Date!="1 Yule"||v.Dawn.Hour!="08:00"||v.Dawn.At!=now+15*hourSeconds||
+ if v.Dawn.Date!="1 Yule"||v.Dawn.Hour!="08:00"||v.Dawn.At!=now+15*hourSeconds||
     v.Dusk.Date!="1 Yule"||v.Dusk.Hour!="16:00"||v.Dusk.At!=now+23*hourSeconds||v.Dawn.Remaining!="30m 00s"{t.Fatal(v)}
  v=s.solar("ishtar",yearSeconds("ishtar")-1,now)
  if v.Dawn.Date!="1 Saovine"||v.Dawn.Hour!="06:00"||v.Dawn.At!=now+6*hourSeconds+1{t.Fatal(v)}
  v=s.solar("imperium",yearSeconds("imperium")-1,now)
  if v.Dawn.Date!="Hexenstag"||v.Dawn.Hour!="08:00"||v.Dusk.At!=now+17*hourSeconds+1{t.Fatal(v)}
  v=s.solar("ishtar",6*hourSeconds,now)
- if !v.Daylight||v.Dawn.Date!="2 Saovine"||v.Dusk.Date!="1 Saovine"||v.Dusk.At!=now+11*hourSeconds{t.Fatal(v)}
+ if v.Dawn.Date!="2 Saovine"||v.Dusk.Date!="1 Saovine"||v.Dusk.At!=now+11*hourSeconds{t.Fatal(v)}
 }
 
 func TestVelenHourMismatchRecalibration(t *testing.T) {
@@ -181,7 +181,7 @@ func TestVelenHourMismatchRecalibration(t *testing.T) {
  if r.View.Hour!="19:02"||r.View.Status!="approximate"{t.Fatal("same hour moved minutes",r)}
  // Independent sky observation survives table mismatch; then expires.
  now=now.Add(181*time.Second)
- if s.Views()[0].DaylightSource!="forecast"{t.Fatal("stale sky treated as live")}
+ if v:=s.Views()[0];v.DaylightSource!=""||v.Daylight!=""{t.Fatal("stale sky treated as live")}
  // Next real dawn: approximation 06:40 -> 07:00.
  now=time.Unix(resetAt+11*hourSeconds+80,0)
  r=call("dawn","","",now.Unix())

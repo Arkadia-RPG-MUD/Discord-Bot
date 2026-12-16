@@ -20,6 +20,28 @@ local function daylightValue(value)
   if value==false or value==0 or value=="0" or value=="false" then return false end
   return nil
 end
+-- Display is independent of the domain and clock lock. Only the event
+-- handler below may compare two samples and submit a transition.
+local function localSky()
+  local t=gmcp and gmcp.room and gmcp.room.time
+  if type(t)=="table" then return daylightValue(t.daylight) end
+end
+local function skyLabel(day)
+  if day==nil then return "Pora: brak danych GMCP" end
+  return "Pora: "..(day and "DZIEN" or "NOC").." (GMCP)"
+end
+local function remoteSky(v,now)
+  if v and v.daylight_source=="gmcp" and type(v.daylight_at)=="number"
+     and now and now>=v.daylight_at and now-v.daylight_at<=180
+     and (v.daylight=="day" or v.daylight=="night") then return v.daylight=="day" end
+end
+local function skyFor(d,v,now)
+  if d==domain() then
+    local day=localSky()
+    if day~=nil then return day end
+  end
+  return remoteSky(v,now)
+end
 local function clockSample(v,sentAt)
   if type(v)~="table" or type(v.server_now_ms)~="number" then return end
   local received=getEpoch()
@@ -65,8 +87,8 @@ local function show(v,rows,stats)
   if type(v.note)=="string" and v.note~="" then say(v.note) end
   if v.checked_at and v.checked_at>0 then say("Ostatni pomiar: "..math.max(0,math.floor((v.server_now-v.checked_at)/60)).." min temu") end
   if v.gmcp_at and v.gmcp_at>0 then say("Ostatni GMCP: "..(v.gmcp_kind=="dawn" and "wschod" or "zachod").." | "..math.max(0,math.floor((v.server_now-v.gmcp_at)/60)).." min temu") end
-  if v.daylight=="day" or v.daylight=="night" then
-    say("Pora: "..(v.daylight=="day" and "DZIEN" or "NOC").." ("..(v.daylight_source=="gmcp" and "GMCP" or "prognoza")..")")
+  if domain() or v.daylight_source=="gmcp" then
+    say(skyLabel(skyFor(v.domain,v,v.server_now)))
   end
   if type(v.solar)=="table" then
     for _,x in ipairs({{"Wschod",v.solar.dawn},{"Zmierzch",v.solar.dusk}}) do
@@ -141,10 +163,7 @@ function K.clockState(d,now)
     return {hour=pad(hour)..":00",left=left}
   end
   local dawn,dusk=solar("dawn"),solar("dusk")
-  local daylight=dayPhase>=p.dawn*120 and dayPhase<p.dusk*120
-  if v.daylight_source=="gmcp" and type(v.daylight_at)=="number" and nowRL-v.daylight_at<=180 and (v.daylight=="day" or v.daylight=="night") then
-    daylight=v.daylight=="day"
-  end
+  local daylight=skyFor(d,v,nowRL)
   return {status=status,date=date,day=dayIndex+1,yearDays=days,
     hour=pad(math.floor(minute/60))..":"..pad(minute%60),daylight=daylight,dawn=dawn,dusk=dusk}
 end
@@ -179,8 +198,7 @@ function K.renderClock()
   local v=K.clockState(d,getEpoch())
   local title=d=="ishtar" and "ISHTAR" or d=="imperium" and "IMPERIUM" or "ARKADIA"
   local html
-  local day=nil
-  if K.domain==d then day=K.daylight end
+  local day=localSky()
   if day==nil and v then day=v.daylight end
   local sky=day==true and "DZIEN" or day==false and "NOC" or "--"
   if v then
@@ -232,6 +250,7 @@ function K.configureClock(wanted,x,y)
   end
 end
 function K.fetch(d,manual,rows,stats)
+  if manual and not domain() then say(skyLabel(localSky())) end
   local g=K.generation
   local sentAt=getEpoch()
   B.request("calendar","list",{domain=d or "all"},function(v,err,status)
@@ -291,18 +310,23 @@ function K.onDate(line)
   if K.lastDateLine==line and K.lastDateAt and t-K.lastDateAt<1 then return end
   K.lastDateLine=line;K.lastDateAt=t
   K.observedDomain=d
-  if not rawDomain() and K.domain~=d then K.domain=d;K.daylight=nil;K.awaitTime=true;K.skySentAt=nil end
+  if not rawDomain() and K.domain~=d then
+    K.awaitTime=K.domain~=nil
+    K.domain=d;K.daylight=nil;K.skySentAt=nil
+    if not K.awaitTime then K.daylight=localSky();sendSky(d,true) end
+  end
   observation(d,"date",line)
 end
 function K.onTime(event)
   if not K.enabled or not connected() then return end
   local d=domain()
   local t=gmcp and gmcp.room and gmcp.room.time
-  if not d then K.daylight=nil;K.awaitTime=true;return end
+  if not d then K.daylight=nil;K.awaitTime=true;K.renderClock();return end
   if K.domain~=d then
     -- Do not compare daylight from two different domains. room.info can
     -- precede the new domain's room.time, whose first snapshot is a baseline.
-    K.domain=d;K.observedDomain=d;K.daylight=nil;K.awaitTime=true;K.skySentAt=nil
+    K.awaitTime=K.domain~=nil
+    K.domain=d;K.observedDomain=d;K.daylight=nil;K.skySentAt=nil
     K.fetch(d,false,false)
   end
   if K.awaitTime and event~="gmcp.room.time" and event~=nil then return end

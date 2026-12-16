@@ -56,7 +56,7 @@ epoch=epoch+2;K.renderClock()
 assert(widgetText:find("06:01",1,true) and #requests==n,"local clock must tick without HTTP")
 epoch=epoch-2
 local clock=K.clockState("ishtar",epoch+11*120)
-assert(not clock.daylight and clock.dawn.hour=="06:00" and clock.dusk.left==2880)
+assert(clock.daylight==true and clock.dawn.hour=="06:00" and clock.dusk.left==2880)
 K.configureClock(true,20,40);assert(widgetPos[1]==20 and widgetPos[2]==40)
 fire("gmcp.room.info");fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==2,"repeated events must not resend transition")
@@ -85,3 +85,23 @@ K.configureClock(false,20,40);K.start();assert(not widgetExists)
 K.configureClock(true,-1,-1);assert(widgetExists and widgetPos[1]==672)
 K.stop();assert(not widgetExists and next(timers)==nil)
 print("Calendar Mudlet: GMCP room/time/objects, movement, domain switch, duplicate and timestamps PASS")
+
+-- Login underground: no map/domain or clock, but daylight is available.
+gmcp={room={info={exits={"zachod"}},time={daylight=true,season=2}}}
+local start=#requests
+local skies=#skyRequests
+K.start()
+assert(widgetText:find("DZIEN",1,true) and widgetText:find("BRAK SYNC",1,true))
+K.command("list","")
+assert(out[#out]:find("DZIEN (GMCP)",1,true))
+gmcp.room.time.daylight=false;fire("gmcp.room.time")
+assert(widgetText:find("NOC",1,true) and #requests==start+2 and #skyRequests==skies)
+gmcp.room.info.map={domain="Ishtar"};fire("gmcp.room.info")
+assert(#skyRequests==skies+1 and skyRequests[#skyRequests][3].daylight=="night")
+K.command("list","")
+requests[#requests][4]({domain="ishtar",status="waiting",events={},daylight="day",daylight_source="forecast"})
+assert(out[#out]:find("NOC (GMCP)",1,true))
+gmcp.room.time.daylight=nil;fire("gmcp.room.time");K.renderClock()
+assert(not widgetText:find("NOC",1,true) and not widgetText:find("DZIEN",1,true))
+K.stop()
+print("GMCP-only daylight without domain or clock, false, missing, domain recovery PASS")

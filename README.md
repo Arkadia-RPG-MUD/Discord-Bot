@@ -1,6 +1,12 @@
-# Arkadia Bot — framework gildii v0.10.3
+# Arkadia Bot — framework gildii v0.10.4
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.4 — DZIEŃ i NOC wyłącznie z GMCP
+
+Pasek i /kal odczytują gmcp.room.time.daylight także przy braku map.domain, daty i LOCK. Jeśli domena jest nieznana, /kal pokazuje lokalną porę raz przed listą domen. Odczyt bez domeny nie jest wysyłany jako obserwacja Ishtar ani Imperium. Pierwsze przypisanie domeny inicjuje stan bez wymuszania LOCK.
+
+WWW i Discord pokazują odczyt GMCP z danej domeny przez 180 sekund od obserwacji. Gdy brakuje aktualnej flagi, pokazują brak danych. Tabela sezonowa służy wyłącznie do prognozowania terminów i diagnostyki. API udostępnia bieżącą porę w polu daylight na poziomie domeny. Usunięto wyliczane pole solar.daylight.
 
 ## v0.10.3 — autorytatywna godzina z czas, GMCP i odzyskiwanie LOCK
 

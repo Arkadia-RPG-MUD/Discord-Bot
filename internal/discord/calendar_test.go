@@ -19,3 +19,9 @@ func TestCalendarTextSolarAndLock(t *testing.T) {
  views[0].Status="approximate"
  if !strings.Contains(calendarText(views),"do 6 s RL"){t.Fatal("missing approximate range")}
 }
+
+func TestCalendarDaylightNeedsGMCP(t *testing.T) {
+ v:=calendar.View{Domain:"ishtar",Status:"approximate",Daylight:"day",DaylightSource:"forecast"}
+ msg:=calendarText([]calendar.View{v})
+ if strings.Contains(msg,"Dzień")||!strings.Contains(msg,"brak danych GMCP"){t.Fatal(msg)}
+}

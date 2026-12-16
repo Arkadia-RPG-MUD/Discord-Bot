@@ -20,7 +20,10 @@ func calendarText(views []calendar.View)string {
   fmt.Fprintf(&section,"\n**%s · %s**",title,calendar.StatusLabel(v.Status))
   if v.Checked>0{fmt.Fprintf(&section," · pomiar <t:%d:R>",v.Checked)}
   if v.Status=="approximate"&&v.Uncertainty>0{fmt.Fprintf(&section," · do %d s RL",v.Uncertainty)}
-  if v.Daylight!=""{light:="Noc";if v.Daylight=="day"{light="Dzień"};source:="prognoza";if v.DaylightSource=="gmcp"{source="GMCP"};fmt.Fprintf(&section," · %s (%s)",light,source)}
+  if v.DaylightSource=="gmcp"&&(v.Daylight=="day"||v.Daylight=="night"){
+   light:="Noc";if v.Daylight=="day"{light="Dzień"}
+   fmt.Fprintf(&section," · %s (GMCP)",light)
+  }else{section.WriteString(" · Pora dnia nieznana (brak danych GMCP)")}
   section.WriteString("\n")
   if v.Solar!=nil {
    for _,x:=range []struct{name string; event calendar.SolarEvent}{{"Wschód",v.Solar.Dawn},{"Zmierzch",v.Solar.Dusk}}{

@@ -15,7 +15,6 @@ type SolarEvent struct {
  Remaining string `json:"remaining"`
 }
 type SolarView struct {
- Daylight bool `json:"daylight"`
  Dawn SolarEvent `json:"dawn"`
  Dusk SolarEvent `json:"dusk"`
 }
@@ -42,5 +41,5 @@ func(s *Service) solar(d string,phase,now int64)*SolarView{
   return SolarEvent{Date:dateLabel(d,int(day)+1),Hour:fmt.Sprintf("%02d:00",hour),At:at,
    Local:time.Unix(at,0).In(s.zone).Format("02.01 15:04:05"),Remaining:solarRemaining(diff)}
  }
- return &SolarView{Daylight:dayPhase>=int64(p.Dawn)*hourSeconds&&dayPhase<int64(p.Dusk)*hourSeconds,Dawn:next(true),Dusk:next(false)}
+ return &SolarView{Dawn:next(true),Dusk:next(false)}
 }

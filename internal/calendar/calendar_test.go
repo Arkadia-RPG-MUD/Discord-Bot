@@ -27,12 +27,12 @@ func TestObservationLockPersistenceConflictAndStale(t *testing.T){
  // A single valid hour from the game always re-anchors the clock.
  now=now.Add(4*time.Second)
  wrong:="Jest w przyblizeniu piata rano, pierwszy dzien pory Blathe wedlug rachuby czasu Starszego Ludu."
- result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="approximate"||result.View.Hour!="05:00"||result.View.EdgeAt!=0||result.View.Stats.Recalibrations!=1{t.Fatal(result,e)}
+ result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="desync"||result.View.Hour!="05:00"||result.View.EdgeAt!=0||result.View.Stats.Recalibrations!=1{t.Fatal(result,e)}
  now=now.Add(4*time.Second)
- result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="approximate"||result.View.Hour!="05:02"{t.Fatal("same hour must retain minutes",result,e)}
+ result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="desync"||result.View.Hour!="05:02"{t.Fatal("same hour must retain minutes",result,e)}
  s2,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)};s2.now=func()time.Time{return now}
  if s2.Views()[0].Date!=result.View.Date{t.Fatal("anchor not persistent")}
- now=now.Add(7*time.Hour);if s2.Views()[0].Status!="stale"{t.Fatal("stale anchor not marked")}
+ now=now.Add(7*time.Hour);if s2.Views()[0].Status!="desync"{t.Fatal("lost desync status")}
 }
 func TestCircularIntervalAndEventWindows(t *testing.T){
  cycle:=yearSeconds("ishtar");a:=Anchor{Phase:cycle-1,At:100,Radius:10,DateChecked:100};if a.phase(104,cycle)!=3||delta(3,cycle-1,cycle)!=4{t.Fatal("year wrap")}
@@ -40,7 +40,7 @@ func TestCircularIntervalAndEventWindows(t *testing.T){
  phase:=int64(179)*daySeconds+19*hourSeconds // Belleteyn starts at dusk of 180th day.
  es:=s.events("ishtar",phase,1800000000)
  found:=false;for _,e:=range es{if e.Name=="Belleteyn"&&e.Active&&e.End-e.Start==daySeconds{found=true}};if !found{t.Fatal(es)}
- es=s.events("imperium",17*hourSeconds,1800000000)
+ es=s.events("imperium",18*hourSeconds,1800000000)
  found=false;for _,e:=range es{if e.Name=="Hexennacht"&&e.Active&&e.End-e.Start==15*hourSeconds{found=true}};if !found{t.Fatal(es)}
 }
 func TestWebRendersCalendar(t *testing.T){
@@ -130,7 +130,7 @@ func TestMeasuredLockAndStats(t *testing.T) {
  if s2.Views()[1].Stats.Observations!=1{t.Fatal("stats domains mixed")}
  now=now.Add(7*time.Hour)
  a=s2.clocks["ishtar"];a.Checked=now.Unix();a.DateChecked=now.Unix();s2.clocks["ishtar"]=a
- if v:=s2.Views()[0];v.Status!="approximate"||v.Uncertainty!=0{t.Fatal("old GMCP lock retained",v)}
+ if v:=s2.Views()[0];v.Status!="holdover"||v.Uncertainty!=0{t.Fatal("old GMCP lock retained",v)}
 }
 
 func TestSolarNextSeasonAndYear(t *testing.T) {
@@ -160,28 +160,28 @@ func TestVelenHourMismatchRecalibration(t *testing.T) {
  a:=Anchor{Phase:day+18*hourSeconds+20,At:now.Unix(),Radius:6,Checked:now.Unix(),DateChecked:now.Unix(),Source:"czas"}
  if e:=s.write("ishtar",a);e!=nil{t.Fatal(e)}
  r:=call("dusk","","",now.Unix())
- if r.View.Hour!="19:00"||r.View.Status!="locked"||r.View.Daylight!="night"||!strings.Contains(r.View.Note,"tabeli"){t.Fatal("table overridden actual hour",r)}
+ if r.View.Hour!="19:00"||r.View.Status!="locked"||r.View.Daylight!="night"||r.View.Schedule[344][1]!=19{t.Fatal("table overridden actual hour",r)}
  // Simulate an existing faulty v0.10.2 lock at 18:00.
  a=s.clocks["ishtar"];a.Phase=day+18*hourSeconds;s.clocks["ishtar"]=a
  now=now.Add(10*time.Second)
  line:="Jest w przyblizeniu siodma poznym wieczorem, po zachodzie slonca, trzydziesty dzien pory Velen (wczesna jesien) wedlug rachuby czasu Starszego Ludu."
  r=call("date",line,"",now.Unix())
- if !r.Accepted||r.View.Status!="approximate"||r.View.Hour!="19:00"||r.View.EdgeAt!=0||r.View.Uncertainty!=120||r.View.Stats.Recalibrations!=1{t.Fatal(r)}
+ if !r.Accepted||r.View.Status!="desync"||r.View.Hour!="19:00"||r.View.EdgeAt!=0||r.View.Uncertainty!=120||r.View.Stats.Recalibrations!=1{t.Fatal(r)}
  resetAt:=now.Unix()
  if restored,e:=Open(path,time.UTC);e!=nil||restored.view("ishtar",resetAt).Uncertainty!=120{t.Fatal("approximate anchor persistence",e)}
  now=now.Add(4*time.Second)
  r=call("dusk","","",resetAt-1)
- if r.View.Status!="approximate"||r.View.EdgeAt!=0{t.Fatal("delayed old edge relocked",r)}
+ if r.View.Status!="desync"||r.View.EdgeAt!=0{t.Fatal("delayed old edge relocked",r)}
  now=now.Add(time.Second)
  r=call("dusk","","",now.Unix())
- if r.View.Status!="approximate"||r.View.EdgeAt!=0{t.Fatal("late duplicate edge relocked",r)}
+ if r.View.Status!="desync"||r.View.EdgeAt!=0{t.Fatal("late duplicate edge relocked",r)}
  r=call("daylight","","night",now.Unix())
- if r.View.Status!="approximate"||r.View.DaylightSource!="gmcp"||r.View.Stats.Recalibrations!=1{t.Fatal("snapshot must not lock",r)}
+ if r.View.Status!="desync"||r.View.DaylightSource!="gmcp"||r.View.Stats.Recalibrations!=1{t.Fatal("snapshot must not lock",r)}
  r=call("date",line,"",now.Unix())
- if r.View.Hour!="19:02"||r.View.Status!="approximate"{t.Fatal("same hour moved minutes",r)}
+ if r.View.Hour!="19:02"||r.View.Status!="desync"{t.Fatal("same hour moved minutes",r)}
  // Independent sky observation survives table mismatch; then expires.
  now=now.Add(181*time.Second)
- if v:=s.Views()[0];v.DaylightSource!=""||v.Daylight!=""{t.Fatal("stale sky treated as live")}
+ if v:=s.Views()[0];v.DaylightSource!="forecast"||v.Daylight!="night"{t.Fatal("stale sky treated as live")}
  // Next real dawn: approximation 06:40 -> 07:00.
  now=time.Unix(resetAt+11*hourSeconds+80,0)
  r=call("dawn","","",now.Unix())
@@ -189,4 +189,54 @@ func TestVelenHourMismatchRecalibration(t *testing.T) {
  // New approximation format can be opened after restart.
  s2,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)};s2.now=func()time.Time{return now}
  if s2.Views()[0].Status!="locked"||s2.Views()[0].Stats.Recalibrations!=1{t.Fatal(s2.Views()[0])}
+}
+
+func TestSolarLearningPinAndRollback(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"clock.json")
+ s,err:=Open(path,time.UTC);if err!=nil{t.Fatal(err)}
+ a:=Anchor{Source:"gmcp",EdgeAt:1800000000,EdgeKind:"dawn",Phase:8*hourSeconds}
+ s.learn("ishtar",a,false);s.learn("ishtar",a,false)
+ row:=s.table["ishtar"][1]
+ if row.Light.Samples[8]!=1{t.Fatal(row)}
+ row.Light.Pin=9
+ if err:=s.putRecord("ishtar",1,row);err!=nil{t.Fatal(err)}
+ a.EdgeAt+=yearSeconds("ishtar");a.Phase=10*hourSeconds
+ s.learn("ishtar",a,false)
+ s,err=Open(path,time.UTC);if err!=nil{t.Fatal(err)}
+ if l,_:=s.hours("ishtar",1);l!=9{t.Fatal(l)}
+ row=s.table["ishtar"][1]
+ if h,n:=row.Light.best();h!=10||n!=1{t.Fatal(row)}
+ s.learn("ishtar",a,true)
+ row=s.table["ishtar"][1];row.Light.Pin=0
+ if err:=s.putRecord("ishtar",1,row);err!=nil{t.Fatal(err)}
+ if l,_:=s.hours("ishtar",1);l!=8{t.Fatal(l)}
+ for _,x:=range []struct{hour int;sky,part string}{{7,"night","Wschód"},{8,"day","Dzień"},{17,"day","Zmierzch"},{18,"night","Noc"}}{
+  if sky,part:=s.forecast("ishtar",1,x.hour,"");sky!=x.sky||part!=x.part{t.Fatal(sky,part)}
+ }
+ if sky,_:=s.forecast("ishtar",1,9,"night");sky!="night"{t.Fatal(sky)}
+}
+func TestHoldoverAfterRestart(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"clock.json")
+ s,err:=Open(path,time.UTC);if err!=nil{t.Fatal(err)}
+ const start int64=1800000000
+ a:=Anchor{Source:"gmcp",EdgeAt:start,EdgeKind:"dawn",Phase:7*hourSeconds,Checked:start,DateChecked:start,At:start,Radius:2}
+ if err:=s.write("ishtar",a);err!=nil{t.Fatal(err)}
+ s,err=Open(path,time.UTC);if err!=nil{t.Fatal(err)}
+ now:=start+60*daySeconds
+ s.now=func()time.Time{return time.Unix(now,0)}
+ v:=s.Views()[0]
+ if v.Hour!="07:00"||v.Status!="holdover"||v.DaylightSource!="forecast"||v.Season!="Zima"{t.Fatal(v)}
+ now+=10*hourSeconds
+ out,err:=s.observe("ishtar","api/a",map[string]string{"kind":"dusk","observed_at":fmt.Sprint(now)})
+ if err!=nil||out.(Result).View.Status!="locked"{t.Fatal(out,err)}
+}
+
+func TestSolarAdminRow(t *testing.T){
+ var buf strings.Builder
+ data:=map[string]any{"Domain":"ishtar","Menu":"","CSRF":"test-token","Count":1,"Total":720,
+  "Saved":0,"Today":1,"Hours":[]int{7,8,18},"Rows":[]solarRow{{Day:1,Date:"1 Saovine",Season:"Jesień",Light:8,Dark:18,Lpin:8,Linfo:"08:00 · 1/1",Dinfo:"Brak pomiaru"}}}
+ if err:=solarPage.Execute(&buf,data);err!=nil{t.Fatal(err)}
+ for _,want:=range []string{"1 Saovine","Jesień","test-token","07:00","17:00","08:00 · 1/1","Brak pomiaru","selected"}{
+  if !strings.Contains(buf.String(),want){t.Fatal(want)}
+ }
 }

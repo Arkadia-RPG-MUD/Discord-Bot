@@ -487,7 +487,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if p == "/timer" || p == "/admin/mobs" || p == "/calendar/reset" {
+		if p == "/timer" || p == "/admin/mobs" || p == "/calendar/reset" || p == "/admin/calendar" {
 			if r.Method == "POST" {
 				if !parse(w, r) || !checkCSRF(w, r, v) {
 					return
@@ -520,7 +520,7 @@ func webRoute(path string) (module string, admin bool, exists bool) {
 	switch path {
 	case "/timer":
 		return "timer", false, true
-	case "/calendar/reset":
+	case "/calendar/reset", "/admin/calendar":
 		return "calendar", true, true
 	case "/calendar", "/calendar/status", "/calendar/calendar.js":
 		return "calendar", false, true

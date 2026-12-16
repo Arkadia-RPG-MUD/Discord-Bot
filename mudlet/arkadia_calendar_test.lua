@@ -57,6 +57,18 @@ assert(widgetText:find("06:01",1,true) and #requests==n,"local clock must tick w
 epoch=epoch-2
 local clock=K.clockState("ishtar",epoch+11*120)
 assert(clock.daylight==true and clock.dawn.hour=="06:00" and clock.dusk.left==2880)
+local model=K.models.ishtar.view
+model.schedule={{8,20},{9,21}}
+model.seasons={["1"]="Lato",["2"]="Zima"}
+gmcp.room.time.daylight=nil
+for _,x in ipairs({{7,"Wschod",false},{8,"Dzien",true},{19,"Zmierzch",true},{20,"Noc",false}}) do
+ local v=K.clockState("ishtar",epoch+(x[1]-6)*120)
+ assert(v.source=="prognoza" and v.part==x[2] and v.daylight==x[3] and v.season=="Lato")
+end
+assert(K.clockState("ishtar",epoch+2880).season=="Zima")
+assert(K.clockState("ishtar",epoch+90000).status=="holdover")
+gmcp.room.time.daylight=true;K.renderClock()
+assert(widgetText:find("JASNO",1,true) and widgetText:find("Ciemno od 20:00",1,true))
 K.configureClock(true,20,40);assert(widgetPos[1]==20 and widgetPos[2]==40)
 fire("gmcp.room.info");fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==2,"repeated events must not resend transition")

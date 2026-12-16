@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.10.4
+# Arkadia Bot — framework gildii v0.10.5
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.5 — jasność, pory roku i HOLDOVER
+
+- Administracja → Pory dnia (`/admin/calendar`) zawiera oddzielne tabele dla 360 dni Ishtaru i 400 dni Imperium. W wierszu daty wybierz godzinę „Jasno od” i „Ciemno od” w czasie gry. Zapis dotyczy jednego wiersza. Opcja Auto przywraca wyliczenie dla wybranego przejścia.
+- Wschód zaczyna się godzinę IG przed rozjaśnieniem, zmierzch godzinę IG przed zapadnięciem ciemności. Przejściowo przyjmujemy godziny z dawnej tabeli za początek wschodu i zmierzchu, a zmianę jasności godzinę później. Pora roku wynika z daty domeny.
+- Pomiar tworzy zaakceptowana zmiana flagi GMCP z ustaloną datą i godziną. Początkowa migawka i duplikaty nie dodają pomiarów. Jeżeli `czas` zakwestionuje kotwicę przed upływem godziny IG, serwer wycofa jej próbkę. Każde przejście ma osobny histogram. Auto wybiera najczęstszą godzinę, przy remisie preferuje ostatni pomiar, a bez danych korzysta z wartości sezonowej. Ręczna godzina zachowuje pierwszeństwo w prognozie. Obserwacje są nadal zbierane. Plik `<ścieżka kalendarza>.solar.json` należy uwzględnić w kopii zapasowej.
+- WWW i Discord oznaczają jasność jako prognozę po 180 s bez odczytu GMCP, o ile znana jest data i godzina. Mudlet w bieżącej domenie korzysta w pierwszej kolejności z lokalnego GMCP. Zegarek podaje sezon, fazę, jasność i odliczanie do najbliższej przewidywanej zmiany jasności. Szczegóły w `/kal`.
+- Po 6 godzinach RL od ostatniego przejścia GMCP stan LOCK zmienia się na HOLDOVER. Serwer kontynuuje obliczenia bez limitu czasu, również po restarcie z zachowaną kotwicą. Zgodne `czas` zachowuje minuty. Rozbieżność ustawia DESYNC i przywraca godzinę z gry. Następne zaakceptowane przejście GMCP przywraca LOCK. Sam upływ czasu nie dostarcza nowych pomiarów.
+- Aktualizuj backend i pakiet Mudleta razem. Testy backendu uruchom poleceniem `go test ./...` z Go 1.23 lub nowszym.
 
 ## v0.10.4 — DZIEŃ i NOC wyłącznie z GMCP
 

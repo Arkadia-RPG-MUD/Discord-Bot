@@ -79,6 +79,9 @@ func Menu(r *http.Request, fallback ...Navigation) template.HTML {
 	}
 	if n.Admin && !n.Legacy {
 		d.AdminLinks = append(d.AdminLinks, link("/admin", "Użytkownicy"))
+		if n.Calendar {
+			d.AdminLinks = append(d.AdminLinks, link("/admin/calendar", "Pory dnia"))
+		}
 		if n.Discord {
 			d.AdminLinks = append(d.AdminLinks, link("/admin/discord", "Discord"))
 		}

@@ -20,13 +20,16 @@ func calendarText(views []calendar.View)string {
   fmt.Fprintf(&section,"\n**%s · %s**",title,calendar.StatusLabel(v.Status))
   if v.Checked>0{fmt.Fprintf(&section," · pomiar <t:%d:R>",v.Checked)}
   if v.Status=="approximate"&&v.Uncertainty>0{fmt.Fprintf(&section," · do %d s RL",v.Uncertainty)}
-  if v.DaylightSource=="gmcp"&&(v.Daylight=="day"||v.Daylight=="night"){
-   light:="Noc";if v.Daylight=="day"{light="Dzień"}
-   fmt.Fprintf(&section," · %s (GMCP)",light)
-  }else{section.WriteString(" · Pora dnia nieznana (brak danych GMCP)")}
+  if v.Season!=""{fmt.Fprintf(&section," · %s",v.Season)}
+  if v.Daylight=="day"||v.Daylight=="night"{
+   light:="ciemno";if v.Daylight=="day"{light="jasno"}
+   source:="prognoza";if v.DaylightSource=="gmcp"{source="GMCP"}
+   if v.Part!=""{fmt.Fprintf(&section," · %s",v.Part)}
+   fmt.Fprintf(&section," · **%s** (%s)",light,source)
+  }else{section.WriteString(" · Brak danych o jasności")}
   section.WriteString("\n")
   if v.Solar!=nil {
-   for _,x:=range []struct{name string; event calendar.SolarEvent}{{"Wschód",v.Solar.Dawn},{"Zmierzch",v.Solar.Dusk}}{
+   for _,x:=range []struct{name string; event calendar.SolarEvent}{{"Jasno od",v.Solar.Light},{"Ciemno od",v.Solar.Dark},{"Wschód",v.Solar.Dawn},{"Zmierzch",v.Solar.Dusk}}{
     fmt.Fprintf(&section,"- %s %s IG · <t:%d:T> · <t:%d:R>\n",x.name,x.event.Hour,x.event.At,x.event.At)
    }
   }else{section.WriteString("Wschód / zmierzch: brak synchronizacji.\n")}

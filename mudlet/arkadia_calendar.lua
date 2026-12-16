@@ -4,7 +4,7 @@ if ArkadiaCalendar and ArkadiaCalendar.stop then ArkadiaCalendar.stop() end
 ArkadiaCalendar={enabled=false,generation=0,handlers={},lastErrorAt=0,models={},clockWanted=true,clockX=-1,clockY=-1,widgetName="ArkadiaBotCalendarClock"}
 local K=ArkadiaCalendar
 local B=ArkadiaBot
-local label={waiting="BRAK SYNC",approximate="PRZYBLIZONY",locked="LOCK",conflict="ROZBIEZNOSC",stale="NIEAKTUALNY"}
+local label={waiting="BRAK SYNC",approximate="PRZYBLIZONY",locked="LOCK",holdover="HOLDOVER",desync="DESYNC",conflict="ROZBIEZNOSC",stale="NIEAKTUALNY"}
 local function say(s) echo("\n[KAL] "..B.safeMessage(s).."\n") end
 local function rawDomain()
   local info=gmcp and gmcp.room and gmcp.room.info
@@ -75,7 +75,7 @@ local function showStats(v)
   local function num(k) return tonumber(st[k]) or 0 end
   say("Statystyki "..v.domain.." | obserwacje: "..num("observations").." (czas: "..num("dates")..", GMCP: "..num("gmcp")..")")
   say("Przyjete: "..num("accepted").." | duplikaty: "..num("duplicates").." | oczekujace: "..num("pending").." | odrzucone: "..num("rejected").." | konflikty: "..num("conflicts").." | rekalibracje: "..num("recalibrations"))
-  say("LOCK wschody: "..num("dawn_locks").." | zmierzchy: "..num("dusk_locks").." | korekty: "..num("corrections"))
+  say("LOCK jasno: "..num("dawn_locks").." | ciemno: "..num("dusk_locks").." | korekty: "..num("corrections"))
   if num("last_lock_at")>0 then say("Ostatni nowy LOCK: "..math.max(0,math.floor(((v.server_now or 0)-num("last_lock_at"))/60)).." min temu") end
   if num("corrections")>0 then
     say(string.format("Korekta ostatnia: %+ds | srednia bezwzgl.: %.1fs | maks.: %ds RL",num("last_correction_seconds"),num("mean_abs_correction_seconds"),num("max_abs_correction_seconds")))
@@ -86,12 +86,15 @@ local function show(v,rows,stats)
   say((v.domain=="ishtar" and "Ishtar" or "Imperium").." | "..statusLine(v))
   if type(v.note)=="string" and v.note~="" then say(v.note) end
   if v.checked_at and v.checked_at>0 then say("Ostatni pomiar: "..math.max(0,math.floor((v.server_now-v.checked_at)/60)).." min temu") end
-  if v.gmcp_at and v.gmcp_at>0 then say("Ostatni GMCP: "..(v.gmcp_kind=="dawn" and "wschod" or "zachod").." | "..math.max(0,math.floor((v.server_now-v.gmcp_at)/60)).." min temu") end
-  if domain() or v.daylight_source=="gmcp" then
+  if v.gmcp_at and v.gmcp_at>0 then say("Ostatni GMCP: "..(v.gmcp_kind=="dawn" and "jasno" or "ciemno").." | "..math.max(0,math.floor((v.server_now-v.gmcp_at)/60)).." min temu") end
+  local state=K.clockState(v.domain,getEpoch())
+  if state then
+    say(state.season.." | "..state.part.." | "..(state.daylight and "JASNO" or "CIEMNO").." ("..state.source..")")
+  elseif domain() or v.daylight_source=="gmcp" then
     say(skyLabel(skyFor(v.domain,v,v.server_now)))
   end
   if type(v.solar)=="table" then
-    for _,x in ipairs({{"Wschod",v.solar.dawn},{"Zmierzch",v.solar.dusk}}) do
+    for _,x in ipairs({{"Jasno od",v.solar.light},{"Ciemno od",v.solar.dark},{"Wschod",v.solar.dawn},{"Zmierzch",v.solar.dusk}}) do
       local e=x[2]
       if type(e)=="table" then say(x[1]..": "..B.safeMessage(e.date).." "..B.safeMessage(e.hour).." IG | "..B.safeMessage(e["local"]).." RL | za "..B.safeMessage(e.remaining)) end
     end
@@ -153,19 +156,37 @@ function K.clockState(d,now)
   if not p or type(p.dawn)~="number" or type(p.dusk)~="number" then return nil end
   local nowRL=m.serverTime+elapsed
   local status=v.status
-  if nowRL-v.checked_at>21600 or (not v.gmcp_at and nowRL-(v.date_checked_at or 0)>86400) then status="stale"
-  elseif status=="locked" and (not v.gmcp_at or nowRL-v.gmcp_at>21600) then status="approximate" end
+  if status=="locked" and (not v.gmcp_at or nowRL-v.gmcp_at>21600) then status="holdover"
+  elseif status=="approximate" and nowRL-v.checked_at>21600 then status="stale" end
   local minute=math.floor(dayPhase/2)
+  local function hours(idx)
+    local loc=period(idx)
+    local row=v.schedule and v.schedule[idx%days+1]
+    local l,r=loc.dawn+1,loc.dusk+1
+    if row then l,r=row[1],row[2] end
+    return {light=l,dark=r,dawn=l-1,dusk=r-1}
+  end
+  local today=hours(dayIndex)
   local function solar(kind)
-    local hour=p[kind]
+    local hour=today[kind]
     local left=hour*120-dayPhase
-    if left<=0 then local nextP=period(dayIndex+1);hour=nextP[kind];left=2880+hour*120-dayPhase end
+    if left<=0 then hour=hours(dayIndex+1)[kind];left=2880+hour*120-dayPhase end
     return {hour=pad(hour)..":00",left=left}
   end
-  local dawn,dusk=solar("dawn"),solar("dusk")
+  local season,start=v.season or "",0
+  for k,name in pairs(v.seasons or {}) do
+    local n=tonumber(k)
+    if n and n>start and n<=dayIndex+1 then season,start=name,n end
+  end
+  season=season:gsub("\197\132","n"):gsub("\197\155","s")
   local daylight=skyFor(d,v,nowRL)
-  return {status=status,date=date,day=dayIndex+1,yearDays=days,
-    hour=pad(math.floor(minute/60))..":"..pad(minute%60),daylight=daylight,dawn=dawn,dusk=dusk}
+  local source=daylight==nil and "prognoza" or "GMCP"
+  local h=math.floor(minute/60)
+  if daylight==nil then daylight=h>=today.light and h<today.dark end
+  local part=daylight and (h==today.dusk and "Zmierzch" or "Dzien") or (h==today.dawn and "Wschod" or "Noc")
+  return {status=status,date=date,day=dayIndex+1,yearDays=days,part=part,season=season,source=source,
+    hour=pad(h)..":"..pad(minute%60),daylight=daylight,dawn=solar("dawn"),dusk=solar("dusk"),light=solar("light"),dark=solar("dark")}
+
 end
 
 -- Native Mudlet label. No global console borders, no external package and
@@ -175,8 +196,8 @@ local function escapeHTML(s)
 end
 local function geometry()
   local w,h=getMainWindowSize()
-  if type(w)~="number" or type(h)~="number" or w<=0 or h<=0 then return 0,0,320,68 end
-  local width,height=math.min(320,w),math.min(68,h)
+  if type(w)~="number" or type(h)~="number" or w<=0 or h<=0 then return 0,0,320,88 end
+  local width,height=math.min(320,w),math.min(88,h)
   local x=K.clockX>=0 and K.clockX or w-width-8
   local y=K.clockY>=0 and K.clockY or 8
   return math.max(0,math.min(x,w-width)),math.max(0,math.min(y,h-height)),width,height
@@ -203,12 +224,14 @@ function K.renderClock()
   local sky=day==true and "DZIEN" or day==false and "NOC" or "--"
   if v then
     local color=v.status=="locked" and "#82d9af" or "#f2c579"
-    local edge,name=v.dawn,"Wschod"
-    if v.dusk.left<v.dawn.left then edge,name=v.dusk,"Zmierzch" end
+    sky=day and "JASNO" or "CIEMNO"
+    local edge,name=v.light,"Jasno od"
+    if day then edge,name=v.dark,"Ciemno od" end
     html='<center><span style="font-size:10pt;color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..
       ' &nbsp;|&nbsp; <span style="color:'..color..';">'..escapeHTML(label[v.status] or v.status)..'</span></span><br>'..
       '<span style="font-size:16pt;font-weight:bold;color:#f5f7fb;">'..v.hour..'</span> &nbsp; <span style="font-size:10pt;color:#e5edf8;">'..
       escapeHTML(v.date)..' ('..v.day..'/'..v.yearDays..')</span><br>'..
+      '<span style="font-size:10pt;color:#c5d2e3;">'..escapeHTML(v.season)..' | '..v.part..' ('..v.source..')</span><br>'..
       '<span style="font-size:10pt;color:#e8c58a;">'..name..' '..edge.hour..' IG &nbsp;|&nbsp; za '..countdown(edge.left)..' RL</span></center>'
   else
     html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">/kal sync</span></center>'
@@ -278,7 +301,7 @@ local function observation(d,kind,line)
   local snapshot=kind=="daylight"
   local sentAt=getEpoch()
   local observedAt=observationTime()
-  if not manual and not snapshot then say("GMCP: "..(kind=="dawn" and "wschod" or "zachod").." ("..d..") - synchronizuje zegar.") end
+  if not manual and not snapshot then say("GMCP: "..(kind=="dawn" and "jasno" or "ciemno").." ("..d..") - synchronizuje zegar.") end
   local params={domain=d,kind=kind,line=line or "",observed_at=tostring(observedAt)}
   if snapshot then params.daylight=K.daylight and "day" or "night" end
   B.request("calendar","observe",params,function(v,err,status)

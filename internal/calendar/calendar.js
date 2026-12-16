@@ -32,7 +32,7 @@
       (!v.gmcp_at && serverTime - v.date_checked_at > 24 * 3600);
     const expiredLock = v.status === "locked" && (!v.gmcp_at || serverTime-v.gmcp_at > 6*3600);
     return {serverTime, hour: pad(hh) + ":" + pad(mm), date,
-      status: stale ? "stale" : expiredLock ? "approximate" : v.status};
+      status: expiredLock ? "holdover" : stale && v.status==="approximate" ? "stale" : v.status};
   }
   function solarAt(model, now) {
     const v=model.view;
@@ -49,20 +49,28 @@
     }
     const current=period(dayIndex);
     if(!current || !Number.isFinite(current.p.dawn)||!Number.isFinite(current.p.dusk))return null;
+    function hours(i) {
+      const loc=period(i), n=mod(i,v.year_seconds/2880);
+      const [light,dark]=v.schedule?.[n] || [loc.p.dawn+1,loc.p.dusk+1];
+      return {date:loc.date,light,dark,dawn:light-1,dusk:dark-1};
+    }
+    const today=hours(dayIndex);
     function next(kind) {
-      let loc=current, hour=loc.p[kind], diff=hour*120-dayPhase;
-      if(diff<=0){loc=period(dayIndex+1);hour=loc.p[kind];diff=2880+hour*120-dayPhase;}
-      return {hour:pad(hour)+":00",date:loc.date,at:Math.round(c.serverTime+diff),left:Math.ceil(diff)};
+      let loc=today, diff=loc[kind]*120-dayPhase;
+      if(diff<=0){loc=hours(dayIndex+1);diff=2880+loc[kind]*120-dayPhase;}
+      return {hour:pad(loc[kind])+":00",date:loc.date,at:Math.round(c.serverTime+diff),left:Math.ceil(diff)};
     }
-    return {dawn:next("dawn"),dusk:next("dusk")};
+    let season=v.season || "";
+    for(const key of Object.keys(v.seasons||{})) if(+key<=dayIndex+1) season=v.seasons[key];
+    return {today,season,h:Math.floor(dayPhase/120),light:next("light"),dark:next("dark"),dawn:next("dawn"),dusk:next("dusk")};
   }
-  function daylightAt(model,now) {
-    const v=model.view;
-    const c=clock(model,now);
-    if(v.daylight_source==="gmcp"&&Number.isFinite(v.daylight_at)&&c.serverTime-v.daylight_at<=180&&c.serverTime>=v.daylight_at&&(v.daylight==="day"||v.daylight==="night")){
-      return (v.daylight==="day"?"Dzień":"Noc")+" (GMCP)";
-    }
-    return "Pora dnia nieznana (brak danych GMCP)";
+  function daylightAt(model,now,sun=solarAt(model,now)) {
+    const v=model.view, age=clock(model,now).serverTime-v.daylight_at;
+    const live=v.daylight_source==="gmcp" && age>=0 && age<=180 && ["day","night"].includes(v.daylight);
+    if(!live&&!sun)return "Brak danych";
+    const day=live?v.daylight==="day":sun.h>=sun.today.light&&sun.h<sun.today.dark;
+    const part=day?(sun&&sun.h===sun.today.dusk?"Zmierzch":"Dzień"):(sun&&sun.h===sun.today.dawn?"Wschód":"Noc");
+    return part+" · "+(day?"jasno":"ciemno")+(live?" (GMCP)":" (prognoza)");
   }
   function solarRemaining(sec) {const n=Math.max(0,Math.ceil(sec));return pad(Math.floor(n/60))+"m "+pad(n%60)+"s";}
   function eventState(e, now) {
@@ -86,7 +94,7 @@
   const err = document.getElementById("calendar-error");
   const button = document.getElementById("calendar-sync");
   const labels = {waiting:"Brak synchronizacji", approximate:"Przybliżony",
-    locked:"LOCK", conflict:"Rozbieżność", stale:"Nieaktualny"};
+    locked:"LOCK", holdover:"HOLDOVER", desync:"DESYNC", conflict:"Rozbieżność", stale:"Nieaktualny"};
   const cards = new Map(Array.from(main.querySelectorAll("[data-domain]"),
     el => [el.dataset.domain, {el, model:null, rows:[]}]));
   const dateTime = epoch => new Date(epoch * 1000).toLocaleString("pl-PL",
@@ -107,7 +115,7 @@
       (v.sync_source === "gmcp" ? " · kotwica GMCP" : v.sync_source === "czas" ? " · kotwica czas" : "") :
       "Ostatni pomiar: brak");
     put(el.querySelector("[data-edge]"), v.gmcp_at ?
-      "Ostatnie GMCP: " + (v.gmcp_kind === "dawn" ? "wschód" : "zachód") +
+      "Ostatnie GMCP: " + (v.gmcp_kind === "dawn" ? "jasno" : "ciemno") +
       " · " + dateTime(v.gmcp_at) : "");
     put(el.querySelector("[data-note]"), v.note || "");
     const st=v.stats||{};
@@ -154,8 +162,9 @@
       put(status, labels[c.status] || c.status);
       status.className = "pill " + (c.status === "locked" ? "ok" : "warn");
       const sun=solarAt(card.model,now);
-      put(el.querySelector("[data-daylight]"),daylightAt(card.model,now));
-      for(const kind of ["dawn","dusk"]){
+      put(el.querySelector("[data-daylight]"),daylightAt(card.model,now,sun));
+      put(el.querySelector("[data-season]"),sun?.season||"");
+      for(const kind of ["light","dark","dawn","dusk"]){
         const cell=el.querySelector('[data-solar="'+kind+'"]'), e=sun&&sun[kind];
         put(cell.querySelector("[data-solar-hour]"),e?e.hour+" IG":"--:--");
         put(cell.querySelector("[data-solar-date]"),e?e.date+" · "+dateTime(e.at)+" RL":"Brak danych");

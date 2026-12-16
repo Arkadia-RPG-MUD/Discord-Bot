@@ -48,8 +48,59 @@ func TestCircularIntervalAndEventWindows(t *testing.T){
 func TestWebRendersCalendar(t *testing.T){
  s,e:=Open(filepath.Join(t.TempDir(),"empty.json"),time.UTC);if e!=nil{t.Fatal(e)}
  m:=http.NewServeMux();s.Register(m)
- for _,path:=range []string{"/calendar","/calendar/status"}{
+ for _,path:=range []string{"/calendar","/calendar/status","/calendar/calendar.js"}{
   w:=httptest.NewRecorder();m.ServeHTTP(w,httptest.NewRequest("GET",path,nil))
-  if w.Code!=200||!strings.Contains(strings.ToLower(w.Body.String()),"imperium"){t.Fatal(path,w.Code,w.Body.String())}
+  if w.Code!=200{t.Fatal(path,w.Code,w.Body.String())};if path=="/calendar/calendar.js"{if !strings.Contains(w.Body.String(),"performance.now")||!strings.Contains(w.Header().Get("Content-Type"),"javascript"){t.Fatal("script route")}}else if !strings.Contains(strings.ToLower(w.Body.String()),"imperium"){t.Fatal(path,w.Body.String())}
  }
+}
+
+func TestGMCPReanchorsAtObservationNotHTTPArrival(t *testing.T) {
+ s,e:=Open(filepath.Join(t.TempDir(),"calendar.json"),time.UTC);if e!=nil{t.Fatal(e)}
+ now:=time.Unix(1800000000,250000000);s.now=func()time.Time{return now}
+ call:=func(actor,kind,line string,observed int64)Result{
+  t.Helper()
+  v,e:=s.Execute(context.Background(),core.Request{Module:"calendar",Command:"observe",Actor:actor,Params:map[string]string{"domain":"ishtar","kind":kind,"line":line,"observed_at":fmt.Sprint(observed)}})
+  if e!=nil{t.Fatal(e)};return v.(Result)
+ }
+ // First date says 05:00. By sunrise the prior estimate is about 05:30,
+ // outside a previously narrow interval. GMCP must replace it, not intersect it.
+ line:="Jest w przyblizeniu piata rano, pierwszy dzien pory Saovine wedlug rachuby czasu Starszego Ludu."
+ call("api/a","date",line,now.Unix())
+ a:=s.clocks["ishtar"];a.Radius=3;s.clocks["ishtar"]=a
+ now=now.Add(4*time.Second);observed:=now.Unix()-3
+ r:=call("api/a","dawn","",observed)
+ if !r.Accepted||r.View.Status!="locked"||r.View.Phase!=6*hourSeconds+3||r.View.EdgeAt!=observed||r.View.NowMS!=now.UnixMilli(){t.Fatal(r)}
+ before:=s.clocks["ishtar"]
+ now=now.Add(time.Second)
+ r=call("api/b","dawn","",now.Unix())
+ if !r.Accepted||s.clocks["ishtar"]!=before{t.Fatal("duplicate moved exact anchor",r)}
+ // An approximate time read must not move the measured boundary.
+ line="Jest w przyblizeniu szosta rano, pierwszy dzien pory Saovine wedlug rachuby czasu Starszego Ludu."
+ r=call("api/a","date",line,now.Unix())
+ if !r.Accepted||s.clocks["ishtar"].Phase!=before.Phase||s.clocks["ishtar"].At!=before.At{t.Fatal("date moved precise anchor",r)}
+ // A table mismatch by one game hour must not override a precise GMCP lock.
+ now=now.Add(10*time.Duration(hourSeconds)*time.Second-4*time.Second)
+ r=call("api/a","dusk","",now.Unix())
+ if !r.Accepted||r.View.Hour!="16:00"||!strings.Contains(r.View.Note,"tabeli"){t.Fatal("table mismatch must be diagnostic",r)}
+}
+
+func TestGMCPBeforeDateAndContinuousLock(t *testing.T){
+ s,e:=Open(filepath.Join(t.TempDir(),"calendar.json"),time.UTC);if e!=nil{t.Fatal(e)}
+ now:=time.Unix(1800000000,0);s.now=func()time.Time{return now}
+ call:=func(kind,line string)Result{
+  t.Helper()
+  v,e:=s.Execute(context.Background(),core.Request{Module:"calendar",Command:"observe",Actor:"api/a",Params:map[string]string{"domain":"imperium","kind":kind,"line":line,"observed_at":fmt.Sprint(now.Unix())}})
+  if e!=nil{t.Fatal(e)};return v.(Result)
+ }
+ if r:=call("dawn","");r.Accepted||r.View.Status!="waiting"{t.Fatal(r)}
+ r:=call("date","Jest w przyblizeniu osma rano, trzeci dzien miesiaca Nachhexen wedlug Kalendarza Imperialnego.")
+ if !r.Accepted||r.View.Status!="locked"||r.View.Hour!="08:00"{t.Fatal("same-second date with pending GMCP",r)}
+ // Verified GMCP keeps the clock fresh even after the initial date is old.
+ for i:=0;i<60;i++{
+  now=now.Add(9*time.Duration(hourSeconds)*time.Second)
+  if r:=call("dusk","");!r.Accepted||r.View.Status!="locked"{t.Fatal(r)}
+  now=now.Add(15*time.Duration(hourSeconds)*time.Second)
+  if r:=call("dawn","");!r.Accepted||r.View.Status!="locked"{t.Fatal(r)}
+ }
+ if now.Unix()-r.View.DateChecked<=dateStaleAfter||s.Views()[1].Status!="locked"{t.Fatal("continuous lock became stale")}
 }

@@ -1,0 +1,161 @@
+/* The server owns the calendar and event dates. The browser only extrapolates
+ * a sampled game phase with a monotonic clock. No server request per tick. */
+(function () {
+  "use strict";
+  const mod = (n, m) => ((n % m) + m) % m;
+  const pad = n => String(n).padStart(2, "0");
+  function sample(view, start, end) {
+    // The sample's phase is at the integer server epoch. Also account for the
+    // fractional second and half of the HTTP round-trip, not client wall time.
+    const ms = Number.isFinite(view.server_now_ms) ? view.server_now_ms : view.server_now * 1000;
+    const offset = Math.max(0, end - start) / 2000;
+    return {view, at: end, serverTime: ms / 1000 + offset,
+      phase: view.phase_seconds + (ms / 1000 - view.server_now) + offset};
+  }
+  function clock(model, now) {
+    const v = model.view;
+    const elapsed = Math.max(0, now - model.at) / 1000;
+    const serverTime = model.serverTime + elapsed;
+    if (!v.checked_at || !(v.year_seconds > 0) || !Array.isArray(v.periods)) {
+      return {serverTime, hour: "--:--", date: "", status: v.status};
+    }
+    const phase = mod(model.phase + elapsed, v.year_seconds);
+    const minute = Math.floor(phase / 2);
+    let day = Math.floor(minute / 1440) + 1;
+    let date = "";
+    for (const p of v.periods) {
+      if (day <= p.days) { date = p.days === 1 ? p.name : day + " " + p.name; break; }
+      day -= p.days;
+    }
+    const hh = Math.floor((minute % 1440) / 60), mm = minute % 60;
+    const stale = serverTime - v.checked_at > 6 * 3600 ||
+      (!v.gmcp_at && serverTime - v.date_checked_at > 24 * 3600);
+    return {serverTime, hour: pad(hh) + ":" + pad(mm), date,
+      status: stale ? "stale" : v.status};
+  }
+  function eventState(e, now) {
+    const active = e.start <= now && now < e.end;
+    if (active) return {active, text: "trwa"};
+    if (e.start < now) return {active, text: "zakończone"};
+    const minutes = Math.ceil((e.start - now) / 60);
+    const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60);
+    return {active, text: (days ? days + "d " : "") + hours + "h " + pad(minutes % 60) + "m"};
+  }
+
+  // Testable without DOM or npm. In the browser, bootstrap the authenticated
+  // page; the same functions are executed in the production UI.
+  if (typeof module === "object" && module.exports) {
+    module.exports = {sample, clock, eventState};
+    return;
+  }
+  const main = document.querySelector("[data-calendar-zone]");
+  if (!main) return;
+  const zone = main.dataset.calendarZone;
+  const err = document.getElementById("calendar-error");
+  const button = document.getElementById("calendar-sync");
+  const labels = {waiting:"Brak synchronizacji", approximate:"Przybliżony",
+    locked:"LOCK", conflict:"Rozbieżność", stale:"Nieaktualny"};
+  const cards = new Map(Array.from(main.querySelectorAll("[data-domain]"),
+    el => [el.dataset.domain, {el, model:null, rows:[]}]));
+  const dateTime = epoch => new Date(epoch * 1000).toLocaleString("pl-PL",
+    {timeZone: zone, dateStyle:"short", timeStyle:"medium"});
+  main.querySelectorAll("time[data-epoch]").forEach(t => {
+    t.textContent = dateTime(Number(t.dataset.epoch));
+  });
+  const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+  function synchronize(v, started, received) {
+    const card = cards.get(v.domain);
+    if (!card) return;
+    card.model = sample(v, started, received);
+    const el = card.el;
+    put(el.querySelector("[data-sync]"), v.checked_at ?
+      "Ostatni pomiar: " + dateTime(v.checked_at) + " · ±" + v.uncertainty_seconds + " s RL" +
+      (v.sync_source === "gmcp" ? " · kotwica GMCP" : v.sync_source === "czas" ? " · kotwica czas" : "") :
+      "Ostatni pomiar: brak");
+    put(el.querySelector("[data-edge]"), v.gmcp_at ?
+      "Ostatnie GMCP: " + (v.gmcp_kind === "dawn" ? "wschód" : "zachód") +
+      " · " + dateTime(v.gmcp_at) : "");
+    put(el.querySelector("[data-note]"), v.note || "");
+    // Rows change only on synchronization, never on a clock tick.
+    const tbody = el.querySelector("[data-events]");
+    const events = v.events || [];
+    const key = JSON.stringify(events.map(e => [e.name,e.date,e.local,e.start,e.end]));
+    if (card.key !== key) {
+      card.key = key;
+      card.rows = [];
+      tbody.replaceChildren();
+      if (!events.length) {
+        const td = tbody.insertRow().insertCell();
+        td.colSpan = 4;
+        td.textContent = "Oczekiwanie na synchronizację";
+      }
+      events.forEach(e => {
+        const tr = tbody.insertRow();
+        [e.name,e.date,e.local].forEach(t => tr.insertCell().textContent = t);
+        card.rows.push({tr, cell:tr.insertCell(), event:e});
+      });
+    }
+  }
+  function tick() {
+    const now = performance.now();
+    for (const card of cards.values()) {
+      if (!card.model) continue;
+      const c = clock(card.model, now), el = card.el;
+      put(el.querySelector("[data-clock]"), c.hour);
+      put(el.querySelector("[data-date]"), c.date);
+      const status = el.querySelector("[data-status]");
+      put(status, labels[c.status] || c.status);
+      status.className = "pill " + (c.status === "locked" ? "ok" : "warn");
+      for (const row of card.rows) {
+        const state = eventState(row.event, c.serverTime);
+        row.tr.classList.toggle("active", state.active);
+        put(row.cell, state.text);
+      }
+    }
+  }
+
+  let syncing = false, retry;
+  async function refresh() {
+    if (syncing) return;
+    syncing = true;
+    clearTimeout(retry);
+    button.disabled = true;
+    const started = performance.now();
+    const controller = new AbortController();
+    const abort = setTimeout(() => controller.abort(), 8000);
+    try {
+      const r = await fetch("/calendar/status", {cache:"no-store",redirect:"error",
+        credentials:"same-origin",signal:controller.signal});
+      if (!r.ok) throw Error("HTTP " + r.status);
+      const data = await r.json();
+      const received = performance.now();
+      if (!Array.isArray(data)) throw Error("Invalid calendar");
+      data.forEach(v => synchronize(v, started, received));
+      tick();
+      err.textContent = "";
+    } catch (e) {
+      err.textContent = "Nie udało się zsynchronizować z serwerem. Zegar kontynuuje lokalnie z ostatniej kotwicy.";
+    } finally {
+      clearTimeout(abort);
+      syncing = false;
+      button.disabled = false;
+      retry = setTimeout(refresh,10000);
+    }
+  }
+  button.addEventListener("click", refresh);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {tick();refresh();}
+  });
+  // Initial data comes from the authenticated HTML response, so even if
+  // the immediate re-sync fails the page can continue from this sample.
+  try {
+    const initial = JSON.parse(main.dataset.calendarInitial);
+    const nav = performance.getEntriesByType("navigation")[0];
+    const received = nav && nav.responseStart > 0 ? nav.responseStart : performance.now();
+    initial.forEach(v => synchronize(v, received, received));
+    tick();
+  } catch (_) { /* The immediate sync will supply a valid sample. */ }
+  setInterval(tick,250);
+  refresh();
+})();

@@ -1,8 +1,16 @@
-# Arkadia Bot — framework gildii v0.10.0
+# Arkadia Bot — framework gildii v0.10.1
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
 
-## v0.10.0 — Kalendarz Arkadii
+## v0.10.1 — GMCP i zegar WWW na żywo
+
+- Mudlet nasłuchuje `gmcp.room.time`, `gmcp.room.info` i `gmcp.objects.data`, tak jak [pasek czasu](https://github.com/Isithunzi000/arkadia-mudlet-pasek_czas). Flaga dnia/nocy jest zapamiętywana niezależnie od lokacji; pierwsze odczyty i zmiany domeny są tylko stanem bazowym. Identyczne migawki nie powodują ponownej synchronizacji. Każde przejście wypisuje komunikat GMCP i odpowiedź backendu.
+- Wschód/zachód ustawia pełną godzinę na znaczniku czasu obserwacji, a nie odbioru HTTP. Mudlet koryguje własny znacznik czasu na podstawie próbki zegara serwera (RTT do 3 s). Gdy kotwica jest przybliżona, tabela sezonowa pomaga rozstrzygnąć godzinę; po LOCK nie zastępuje rzeczywistego pomiaru. Rozbieżność tabeli jest diagnostyczna. GMCP sprzed pierwszej daty można połączyć z `czas` w ciągu 120 s RL. Zgodne `czas` potwierdza datę, nie przesuwa dokładnej kotwicy. Kolejne GMCP przedłużają LOCK; po 6 h bez obserwacji status jest nieaktualny. Po 24 h bez sprawdzenia zegara nowa data może ustalić nową kotwicę. Duplikaty wschodu/zachodu od różnych graczy nie przesuwają zegara.
+- WWW: po wejściu na /calendar pobierana jest faza roku, czas serwera (ms), długość roku i okresy. JavaScript odmierza czas lokalnie zegarem monotonicznym co 250 ms, uwzględnia przełomy dnia/roku i odliczanie wydarzeń. 1 minuta IG = 2 sekundy RL. Sync HTTP co 10 s, przy powrocie do karty i po kliknięciu Synchronizuj; awaria HTTP nie zatrzymuje lokalnego zegara. Widać ostatni GMCP i źródło kotwicy. Nie jest potrzebny npm ani żadna dodatkowa paczka.
+- Precyzja ±2 s RL po GMCP to szacunek modelu przy sprawnych zegarach/połączeniach, nie gwarancja bezwzględnej dokładności gry. Stare kotwice JSON pozostają czytelne; najlepiej po aktualizacji wykonać `/kal sync`, następny wschód/zachód zaktualizuje je do nowego modelu.
+- Testy: `node internal/calendar/calendar_test.cjs`, `texlua mudlet/arkadia_calendar_test.lua`, `go test ./internal/calendar ./internal/accounts`.
+
+## v0.10.0 — Kalendarz Arkadii (historia wydania)
 
 - Nowy moduł `calendar`, oddzielne uprawnienie w Administracja → Użytkownicy. Admin ma dostęp automatycznie, istniejące konta bez nowego uprawnienia nie widzą modułu. WWW: `/calendar` i chronione `/calendar/status` (odświeżanie co 10 s). Admin może zresetować kotwicę wybranej domeny, z kontrolą CSRF. `CALENDAR_ENABLED=false` wyłącza moduł.
 - Wspólny backend wylicza terminy RL (strefa APP_TZ), bieżącą datę i godzinę IG, aktywne i najbliższe wydarzenia. Dwie niezależne kotwice zapisane atomowo w `CALENDAR_FILE` (domyślnie calendar.json obok DATA_FILE). Przelicznik 2 s RL/minutę IG; Ishtar 360 dni, Imperium 400 dni według aktualnych skryptów (Wiki podaje odmienną długość Imperium).

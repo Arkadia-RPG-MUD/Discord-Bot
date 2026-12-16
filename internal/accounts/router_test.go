@@ -23,7 +23,7 @@ func TestWebRouterStatus(t *testing.T) {
 	}
 	s.sessions[hash("expired")] = loginSession{"admin", "csrf", time.Now().Add(-time.Hour)}
 	mux := http.NewServeMux()
-	for _, path := range []string{"/calendar", "/calendar/status", "/calendar/reset", "/timer", "/radar", "/radar/{$}", "/radar/admin", "/radar/admin/update", "/radar/menu.css", "/api/v1/map/status", "/api/v1/map/players", "/api/v1/command", "/api/v1/map/position", "/healthz", "/version", "/discord/interactions"} {
+	for _, path := range []string{"/calendar", "/calendar/status", "/calendar/calendar.js", "/calendar/reset", "/timer", "/radar", "/radar/{$}", "/radar/admin", "/radar/admin/update", "/radar/menu.css", "/api/v1/map/status", "/api/v1/map/players", "/api/v1/command", "/api/v1/map/position", "/healthz", "/version", "/discord/interactions"} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		})
@@ -41,7 +41,7 @@ func TestWebRouterStatus(t *testing.T) {
 		want                 int
 	}{
 		{"GET", "/", "", 303}, {"GET", "/timer", "", 303},
-		{"GET", "/calendar", "", 303}, {"GET", "/calendar/status", "", 303}, {"GET", "/calendar", "alice", 200}, {"GET", "/calendar/status", "bob", 403}, {"GET", "/calendar/nope", "alice", 404}, {"POST", "/calendar/reset", "alice", 403}, {"POST", "/calendar/reset", "admin", 403}, {"GET", "/radar", "", 303}, {"GET", "/radar/admin", "", 303},
+		{"GET", "/calendar", "", 303}, {"GET", "/calendar/status", "", 303}, {"GET", "/calendar", "alice", 200}, {"GET", "/calendar/status", "bob", 403}, {"GET", "/calendar/calendar.js", "", 303}, {"GET", "/calendar/calendar.js", "bob", 403}, {"GET", "/calendar/calendar.js", "alice", 200}, {"GET", "/calendar/nope", "alice", 404}, {"POST", "/calendar/reset", "alice", 403}, {"POST", "/calendar/reset", "admin", 403}, {"GET", "/radar", "", 303}, {"GET", "/radar/admin", "", 303},
 		{"GET", "/mobs", "", 303}, {"GET", "/admin", "", 303},
 		{"GET", "/admin/discord", "", 303}, {"GET", "/account/mudlet", "", 303},
 		{"GET", "/unknown", "", 303}, {"GET", "/radar/unknown", "", 303},

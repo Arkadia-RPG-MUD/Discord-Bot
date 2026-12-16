@@ -134,7 +134,7 @@ local function countdown(n)
   n=math.max(0,math.ceil(n))
   return string.format("%02d:%02d",math.floor(n/60),n%60)
 end
-function K.clockState(d,now)
+function K.clockState(d,now,displaySky)
   local m=K.models[d]
   if not m then return nil end
   local v=m.view
@@ -179,7 +179,8 @@ function K.clockState(d,now)
     if n and n>start and n<=dayIndex+1 then season,start=name,n end
   end
   season=season:gsub("\197\132","n"):gsub("\197\155","s")
-  local daylight=skyFor(d,v,nowRL)
+  local daylight=displaySky
+  if daylight==nil then daylight=skyFor(d,v,nowRL) end
   local source=daylight==nil and "prognoza" or "GMCP"
   local h=math.floor(minute/60)
   if daylight==nil then daylight=h>=today.light and h<today.dark end
@@ -205,7 +206,30 @@ end
 local function destroyClock()
   if K.clockTimer then pcall(killTimer,K.clockTimer);K.clockTimer=nil end
   if K.widgetCreated then pcall(deleteLabel,K.widgetName);K.widgetCreated=false end
-  K.widgetHTML=nil;K.widgetGeometry=nil
+  K.widgetHTML=nil;K.widgetGeometry=nil;K.widgetPhase=nil
+end
+-- A clock shown before the room domain is known is for display only.
+-- Never use a server clock as proof of the character's location.
+local function widgetClocks(d,now,sky)
+  if d then return d,K.clockState(d,now) end
+  local a=K.clockState("ishtar",now,sky)
+  local b=K.clockState("imperium",now,sky)
+  if a and b then return nil,a,b end
+  if a then return "ishtar",a end
+  if b then return "imperium",b end
+end
+local palette={
+  Wschod="#774022", Dzien="#004c87", Zmierzch="#603866",
+  Noc="#121e40", unknown="#202c3c"
+}
+local function paint(phase)
+  if K.widgetPhase==phase or type(setLabelStyleSheet)~="function" then return end
+  local ok,result=pcall(setLabelStyleSheet,K.widgetName,
+    "background-color: "..palette[phase].."; border: 1px solid #7990ab; border-radius: 6px; color: #eef4fc;")
+  if ok and result~=false then K.widgetPhase=phase end
+end
+local function summary(name,v)
+  return name.." &nbsp; <b>"..v.hour.."</b> &nbsp; "..escapeHTML(v.season).." &nbsp; "..escapeHTML(label[v.status] or v.status)
 end
 function K.renderClock()
   if not K.widgetCreated then return end
@@ -215,14 +239,20 @@ function K.renderClock()
     pcall(moveWindow,K.widgetName,x,y);pcall(resizeWindow,K.widgetName,w,h)
     K.widgetGeometry=g
   end
-  local d=domain() or K.observedDomain
-  local v=K.clockState(d,getEpoch())
+  local known,day=domain(),localSky()
+  local d,v,other=widgetClocks(known,getEpoch(),day)
   local title=d=="ishtar" and "ISHTAR" or d=="imperium" and "IMPERIUM" or "ARKADIA"
+  if d and not known then title=title.."?" end
   local html
-  local day=localSky()
-  if day==nil and v then day=v.daylight end
+  if day==nil and v and not other then day=v.daylight end
   local sky=day==true and "DZIEN" or day==false and "NOC" or "--"
-  if v then
+  local phase=day==true and "Dzien" or day==false and "Noc" or "unknown"
+  if v and (not other or v.part==other.part) then phase=v.part end
+  paint(phase)
+  if other then
+    html='<center><span style="font-size:10pt;color:#f5f7fb;">'..summary("ISHTAR",v)..'<br>'..
+      summary("IMPERIUM",other)..'<br>'..sky..' | Kliknij, aby ustalic domene (czas)</span></center>'
+  elseif v then
     local color=v.status=="locked" and "#82d9af" or "#f2c579"
     sky=day and "JASNO" or "CIEMNO"
     local edge,name=v.light,"Jasno od"
@@ -234,7 +264,7 @@ function K.renderClock()
       '<span style="font-size:10pt;color:#c5d2e3;">'..escapeHTML(v.season)..' | '..v.part..' ('..v.source..')</span><br>'..
       '<span style="font-size:10pt;color:#e8c58a;">'..name..' '..edge.hour..' IG &nbsp;|&nbsp; za '..countdown(edge.left)..' RL</span></center>'
   else
-    html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">/kal sync</span></center>'
+    html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">Kliknij, aby wyslac czas</span></center>'
   end
   if html~=K.widgetHTML then
     pcall(echo,K.widgetName,html);K.widgetHTML=html
@@ -249,9 +279,11 @@ local function ensureClock()
   local ok,created=pcall(createLabel,K.widgetName,x,y,w,h,1)
   if not ok or not created then say("Nie udalo sie utworzyc zegara Mudleta.");return end
   K.widgetCreated=true;K.widgetGeometry=nil
-  if type(setLabelStyleSheet)=="function" then pcall(setLabelStyleSheet,K.widgetName,
-    "background-color: #202c3c; border: 1px solid #53677d; border-radius: 6px; color: #eef4fc;") end
-  if type(setLabelClickCallback)=="function" then pcall(setLabelClickCallback,K.widgetName,function() if K.enabled then K.command("list","") end end) end
+  if type(setLabelClickCallback)=="function" then
+    pcall(setLabelClickCallback,K.widgetName,function()
+      if K.enabled and K.widgetCreated then K.command("sync","") end
+    end)
+  end
   local g=K.generation
   local function tick()
     K.clockTimer=nil
@@ -338,6 +370,7 @@ function K.onDate(line)
     K.domain=d;K.daylight=nil;K.skySentAt=nil
     if not K.awaitTime then K.daylight=localSky();sendSky(d,true) end
   end
+  K.renderClock()
   observation(d,"date",line)
 end
 function K.onTime(event)
@@ -350,6 +383,7 @@ function K.onTime(event)
     -- precede the new domain's room.time, whose first snapshot is a baseline.
     K.awaitTime=K.domain~=nil
     K.domain=d;K.observedDomain=d;K.daylight=nil;K.skySentAt=nil
+    K.renderClock()
     K.fetch(d,false,false)
   end
   if K.awaitTime and event~="gmcp.room.time" and event~=nil then return end

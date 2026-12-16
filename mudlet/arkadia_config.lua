@@ -119,7 +119,7 @@ local function checkAccess(manual)
   timeout=tempTimer(20,function() timeout=nil;failedAccess("Limit czasu odpowiedzi API (20 s). Sprawdz serwer i proxy.") end)
 end
 local function ensure()
-  if not connected() or not readyRoom or C.server=="" or C.token=="" then return end
+  if not connected() or C.server=="" or C.token=="" then return end
   if allowed then applyPreferences();return end
   checkAccess(false)
 end
@@ -278,7 +278,8 @@ local function event(name,fn) B.lifecycleHandlers[#B.lifecycleHandlers+1]=regist
 local function resetSession() if ArkadiaCalendar then ArkadiaCalendar.stop() end;readyRoom=nil;cancelCheck();retryAt=0;accessState="nie sprawdzono" end
 for _,name in ipairs({"sysConnectionEvent","sysDisconnectionEvent","sysExitEvent"}) do event(name,resetSession) end
 event("amapNewLocation",function() readyRoom=nil end)
-event("gmcp.room.info",function() if connected() and C.server~="" and C.token~="" then if allowed then applyPreferences() else checkAccess(false) end end end)
+event("gmcp.room.info",ensure)
+event("gmcp.room.time",ensure)
 event("gmcp.objects.nums",function() readyRoom=currentRoom();ensure() end)
 event("sysPostHttpDone",function(_,url,body)
   if not pending or url~=pending then return end
@@ -354,4 +355,7 @@ say("Arkadia Bot v"..B.version..". /bot help")
 missingConfig()
 
 -- Installing/reloading while already in the game: reuse the current mapper snapshot.
-if connected() and gmcp and gmcp.objects and type(gmcp.objects.nums)=="table" then readyRoom=currentRoom();ensure() end
+if connected() and gmcp then
+  if gmcp.objects and type(gmcp.objects.nums)=="table" then readyRoom=currentRoom();ensure()
+  elseif gmcp.room and (gmcp.room.info or gmcp.room.time) then ensure() end
+end

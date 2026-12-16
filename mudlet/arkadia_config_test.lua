@@ -183,3 +183,18 @@ assert(ArkadiaCalendar.clockWanted and ArkadiaCalendar.clockX==-1 and ArkadiaCal
 runAlias(B.shortAliases.calendar,"/kal off")
 assert(not ArkadiaCalendar.enabled and ArkadiaCalendar.clockWanted)
 print("Calendar clock: default ON, per-profile visibility/position, reload, reset and independent sync PASS")
+
+-- Reconnect outside mapper coverage with only room.time.
+runAlias(B.shortAliases.calendar,"/kal on")
+fire("sysDisconnectionEvent")
+gmcp={room={time={daylight=false}}};amap=nil
+fire("sysConnectionEvent")
+local initial=#posts
+fire("gmcp.room.time");fire("gmcp.room.time")
+assert(#posts==initial+1)
+fire("sysPostHttpDone",posts[#posts].url,{modules={"calendar"}})
+assert(ArkadiaCalendar.enabled and #posts==initial+2)
+local body=posts[#posts].data
+assert(body.module=="calendar" and body.command=="list" and body.params.domain=="all")
+assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled)
+print("GMCP-only startup without mapper: one access check and one calendar fetch PASS")

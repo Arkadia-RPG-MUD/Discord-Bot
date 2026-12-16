@@ -9,8 +9,9 @@ function deleteLabel(n) widgetExists=false end
 function getMainWindowSize() return 1000,700 end
 function moveWindow(n,x,y) widgetPos={x,y} end
 function resizeWindow() end
-function setLabelStyleSheet() end
-function setLabelClickCallback() end
+local style,click
+function setLabelStyleSheet(_,s) style=s end
+function setLabelClickCallback(_,fn) click=fn end
 function setFgColor() end
 function resetFormat() end
 function getEpoch() return epoch end
@@ -117,3 +118,47 @@ gmcp.room.time.daylight=nil;fire("gmcp.room.time");K.renderClock()
 assert(not widgetText:find("NOC",1,true) and not widgetText:find("DZIEN",1,true))
 K.stop()
 print("GMCP-only daylight without domain or clock, false, missing, domain recovery PASS")
+
+-- Restart with no map.domain: server has only Ishtar, local GMCP says night.
+gmcp={room={info={},time={daylight=false}}}
+local beforeSent,beforeSky=#sent,#skyRequests
+K.start()
+local list=requests[#requests]
+assert(list[3].domain=="all" and #sent==beforeSent)
+click()
+assert(#sent==beforeSent+1 and sent[#sent]=="czas" and requests[#requests]==list)
+local function serverClock(d,h)
+ return {domain=d,status="locked",server_now=epoch,checked_at=epoch,gmcp_at=epoch,
+  phase_seconds=h*120+14,year_seconds=360*2880,season="Jesien",
+  periods={{name="Velen",days=360,dawn=7,dusk=18}},events={}}
+end
+list[4]({serverClock("ishtar",19),{domain="imperium",status="waiting",server_now=epoch,events={}}})
+assert(widgetText:find("ISHTAR?",1,true) and widgetText:find("19:07",1,true))
+assert(widgetText:find("CIEMNO",1,true) and not widgetText:find("BRAK SYNC",1,true))
+local night=style
+click()
+assert(#sent==beforeSent+2 and sent[#sent]=="czas" and requests[#requests]==list)
+gmcp.room.time.daylight=true;fire("gmcp.room.time")
+assert(#skyRequests==beforeSky and #requests>0 and requests[#requests]==list and K.domain==nil)
+local dayStyle=style
+assert(dayStyle~=night)
+K.fetch(nil,false,false)
+requests[#requests][4]({serverClock("imperium",7),serverClock("ishtar",19)})
+assert(widgetText:find("IMPERIUM",1,true) and widgetText:find("19:07",1,true) and widgetText:find("07:07",1,true))
+assert(K.domain==nil and K.observedDomain==nil)
+K.onDate("Jest w przyblizeniu siodma poznym wieczorem, trzydziesty trzeci dzien pory Velen wedlug rachuby czasu Starszego Ludu.")
+assert(K.domain=="ishtar" and not widgetText:find("IMPERIUM",1,true))
+assert(requests[#requests][3].kind=="date" and requests[#requests][3].domain=="ishtar")
+gmcp.room.time.daylight=nil
+local colors={}
+for _,h in ipairs({7,8,18,19}) do
+ K.models.ishtar.phase=h*120
+ K.renderClock()
+ assert(not colors[style],"each phase needs a different background")
+ colors[style]=true
+end
+assert(style==night and colors[dayStyle])
+K.stop()
+click()
+assert(#sent==beforeSent+2 and next(timers)==nil)
+print("Restart without domain, single and dual server clocks, date confirmation, click and four colors PASS")

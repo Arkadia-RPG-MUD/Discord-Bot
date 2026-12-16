@@ -2,6 +2,7 @@ package discord
 
 import (
 	"arkadia-bot/internal/core"
+	"arkadia-bot/internal/calendar"
 	"arkadia-bot/internal/timer"
 	"bytes"
 	"context"
@@ -45,6 +46,11 @@ func NewKindBoard(r *core.Router, g, ch, token, path, kind string) *Board {
 	b := NewBoard(r, g, ch, token, path+"."+ch+".json")
 	b.kind = kind
 	b.legacyPath = path
+	return b
+}
+func NewCalendarBoard(r *core.Router, g, ch, token, path string) *Board {
+	b := NewBoard(r,g,ch,token,path+"."+ch+".json")
+	b.kind="calendar"
 	return b
 }
 func (b *Board) Link() string {
@@ -130,22 +136,26 @@ func (b *Board) Sync(ctx context.Context, now time.Time) error {
 	if e := b.load(); e != nil {
 		return e
 	}
-	v, e := b.router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: map[string]string{"kind": b.kind}})
-	if e != nil {
-		return e
+	var data M
+	var raw []byte
+	if b.kind=="calendar" {
+		v, err := b.router.Execute(ctx, core.Request{Module:"calendar",Command:"list",Params:map[string]string{"domain":"all"}})
+		if err != nil {return err}
+		views,ok:=v.([]calendar.View);if !ok{return fmt.Errorf("invalid calendar response")}
+		data=M{"content":calendarText(views),"allowed_mentions":M{"parse":[]string{}}}
+		raw,_=json.Marshal(data)
+	} else {
+		v, err := b.router.Execute(ctx, core.Request{Module: "timer", Command: "list", Params: map[string]string{"kind": b.kind}})
+		if err != nil { return err }
+		items := v.([]timer.View)
+		snapshot := append([]timer.View{}, items...)
+		for n := range snapshot { snapshot[n].RemainingHours = 0 }
+		raw, _ = json.Marshal(snapshot)
+		data = (Handler{}).listData(items, b.kind, 0, true)["data"].(M)
+		data["content"] = "**Rejestr gildii — aktualizacja <t:" + strconv.FormatInt(now.Unix(), 10) + ":R>**"
 	}
-	items := v.([]timer.View)
-	snapshot := append([]timer.View{}, items...)
-	for n := range snapshot {
-		snapshot[n].RemainingHours = 0
-	}
-	raw, _ := json.Marshal(snapshot)
 	fp := sha256.Sum256(raw)
-	if b.state.ID != "" && fp == b.fingerprint && now.Sub(b.last) < time.Hour {
-		return nil
-	}
-	data := (Handler{}).listData(items, b.kind, 0, true)["data"].(M)
-	data["content"] = "**Rejestr gildii — aktualizacja <t:" + strconv.FormatInt(now.Unix(), 10) + ":R>**"
+	if b.state.ID != "" && fp == b.fingerprint && now.Sub(b.last) < time.Hour {return nil}
 	route := "/channels/" + b.channel + "/messages"
 	if b.state.ID != "" {
 		status, body, e := b.request(ctx, "PATCH", route+"/"+b.state.ID, data)

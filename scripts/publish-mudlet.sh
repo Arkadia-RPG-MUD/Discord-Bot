@@ -9,7 +9,7 @@ REMOTE=${MUDLET_REMOTE:-git@github.com:${REPO}.git}
 DEST=${MUDLET_RELEASE_DIR:-"$(dirname "$SOURCE")/arkadia-bot-mudlet"}
 BRANCH=${MUDLET_BRANCH:-master}
 sources=(mudlet/arkadia_bot.lua mudlet/arkadia_radar.lua mudlet/arkadia_mob.lua
-         mudlet/arkadia_updater.lua mudlet/arkadia_config.lua scripts/build-mudlet-package.py)
+         mudlet/arkadia_updater.lua mudlet/arkadia_calendar.lua mudlet/arkadia_config.lua scripts/build-mudlet-package.py)
 workflow_path=.github/workflows/release.yml
 # GitHub Actions creates Releases; the publisher only uses Git credentials.
 # --no-release is accepted for compatibility with the earlier publisher.

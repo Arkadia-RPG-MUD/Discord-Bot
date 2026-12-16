@@ -3,6 +3,7 @@ package discord
 
 import (
 	"arkadia-bot/internal/catalog"
+	"arkadia-bot/internal/calendar"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
 	"bytes"
@@ -286,13 +287,13 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	default:
 		return msg("Nieznana interakcja")
 	}
-	if cmd == "keys" {
+	if module == "timer" && cmd == "keys" {
 		return h.keysPage(ctx, 0, false)
 	}
-	if cmd == "archive" {
+	if module == "timer" && cmd == "archive" {
 		return h.list(ctx, "archive", 0, false)
 	}
-	if cmd == "list" && h.Board != nil && (p["kind"] == "" || p["kind"] == "all" || (h.MagicBoard != nil && (p["kind"] == "key" || p["kind"] == "magic"))) {
+	if module == "timer" && cmd == "list" && h.Board != nil && (p["kind"] == "" || p["kind"] == "all" || (h.MagicBoard != nil && (p["kind"] == "key" || p["kind"] == "magic"))) {
 		links := []string{}
 		kind := p["kind"]
 		if h.MagicBoard == nil {
@@ -325,6 +326,10 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 		return h.list(ctx, listKind, listPage, true)
 	}
 	switch x := v.(type) {
+	case calendar.View:
+		return msg(calendarText([]calendar.View{x}))
+	case []calendar.View:
+		return msg(calendarText(x))
 	case timer.View:
 		// Interaction responses cannot be published in a different channel.
 		// With a shared board, only its worker publishes; legacy public cards
@@ -435,7 +440,7 @@ func nameOption() M {
 }
 func Command() M {
 	id := option("id", "ID przedmiotu", true, 3)
-	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Ostatnio usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
+	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Ostatnio usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "calendar", "description": "Kalendarz Arkadii", "options": []M{sub("list", "Nadchodzące święta", option("domain", "Domena", false, 3, "ishtar", "imperium", "all"))}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
 }
 
 // Register uses POST upsert for /bot; it does not overwrite unrelated commands.

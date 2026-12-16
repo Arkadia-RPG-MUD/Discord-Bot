@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true}
+local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,7 +29,7 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
-    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
   end
 end
 local function apply()
@@ -79,6 +79,8 @@ local function connected() local _,_,ok=getConnectionInfo();return ok==true end
 local function currentRoom() return amap and amap.curr and tonumber(amap.curr.id) end
 local function applyPreferences()
   if not allowed then return end
+  if ArkadiaCalendar and not allowed.calendar and ArkadiaCalendar.enabled then ArkadiaCalendar.stop() end
+  if connected() and allowed.calendar and C.calendar_enabled and ArkadiaCalendar and not ArkadiaCalendar.enabled then ArkadiaCalendar.start() end
   if not allowed.mob and ArkadiaMob.enabled then ArkadiaMob.stop(true) end
   if not allowed.map and ArkadiaRadar.enabled then ArkadiaRadar.stop(true) end
   if not readyRoom or readyRoom~=currentRoom() or not connected() then return end
@@ -92,7 +94,7 @@ local function failedAccess(reason,status)
   if status==401 or status==403 or status==404 then
     -- Wait for the user to fix configuration or explicitly retry.
     retryAt=math.huge
-    ArkadiaRadar.stop(true);ArkadiaMob.stop(true)
+    ArkadiaRadar.stop(true);ArkadiaMob.stop(true);if ArkadiaCalendar then ArkadiaCalendar.stop() end
   else retryAt=getEpoch()+30 end
   say("Test serwera i tokenu: "..reason)
 end
@@ -120,7 +122,7 @@ end
 local function set(nextConfig)
   if not save(nextConfig) then say("Blad zapisu konfiguracji. Sprawdz prawa zapisu profilu Mudleta.");return false end
   -- Stop reporting to the old origin before switching credentials.
-  ArkadiaRadar.stop(true);ArkadiaMob.stop(true);cancelCheck();B.clearRequests();retryAt=0;accessState="nie sprawdzono"
+  ArkadiaRadar.stop(true);ArkadiaMob.stop(true);if ArkadiaCalendar then ArkadiaCalendar.stop() end;cancelCheck();B.clearRequests();retryAt=0;accessState="nie sprawdzono"
   C=nextConfig;apply();return true
 end
 local function preference(key,value)
@@ -134,13 +136,13 @@ local configHelp = "Konfiguracja:\n/bot config server URL\n/bot config token TOK
 function B.command(module,command,raw)
   module=(module or "help"):lower()
   command=(command or ""):lower()
-  local known={help=true,config=true,info=true,update=true,map=true,mob=true,timer=true}
+  local known={help=true,config=true,info=true,update=true,map=true,mob=true,timer=true,calendar=true}
   if not known[module] then
     local hint=(module=="updat" or module=="udpate") and " Czy chodzilo o /bot update?" or " Uzyj /bot help."
     say("Nieznana komenda: /bot "..B.safeMessage(module).."."..hint)
     return
   end
-  if allowed and (module=="timer" or module=="map" or module=="mob") and not allowed[module] then
+  if allowed and (module=="timer" or module=="map" or module=="mob" or module=="calendar") and not allowed[module] then
     say("Brak dostepu do tej funkcji dla Twojego konta. Sprawdz uprawnienia u administratora lub /bot config test.")
     return
   end
@@ -167,6 +169,18 @@ function B.command(module,command,raw)
     if C.server=="" or C.token=="" then
       if module=="info" and command=="version" then say("Mudlet script v"..B.version) else missingConfig() end
       return
+    end
+    if module=="calendar" then
+      if not ArkadiaCalendar then say("Zaktualizuj paczke Mudleta.");return end
+      if not allowed then checkAccess(true);say("Sprobuj ponownie po sprawdzeniu dostepu.");return end
+      if command=="on" or command=="off" then
+        if preference("calendar_enabled",command=="on") then
+          if command=="off" then ArkadiaCalendar.stop();say("Synchronizacja kalendarza OFF.")
+          else say("Synchronizacja kalendarza ON.");applyPreferences() end
+        end
+        return
+      end
+      return ArkadiaCalendar.command(command,raw)
     end
     if (module=="map" or module=="mob") and (command=="on" or command=="off" or command=="status" or (module=="mob" and command=="map")) then
       local field=module=="map" and "radar_enabled" or "mob_enabled"
@@ -237,9 +251,10 @@ end
 apply()
 B.lifecycleHandlers={}
 local function event(name,fn) B.lifecycleHandlers[#B.lifecycleHandlers+1]=registerAnonymousEventHandler(name,fn) end
-local function resetSession() readyRoom=nil;cancelCheck();retryAt=0;accessState="nie sprawdzono" end
+local function resetSession() if ArkadiaCalendar then ArkadiaCalendar.stop() end;readyRoom=nil;cancelCheck();retryAt=0;accessState="nie sprawdzono" end
 for _,name in ipairs({"sysConnectionEvent","sysDisconnectionEvent","sysExitEvent"}) do event(name,resetSession) end
 event("amapNewLocation",function() readyRoom=nil end)
+event("gmcp.room.info",function() if connected() and C.server~="" and C.token~="" then if allowed then applyPreferences() else checkAccess(false) end end end)
 event("gmcp.objects.nums",function() readyRoom=currentRoom();ensure() end)
 event("sysPostHttpDone",function(_,url,body)
   if not pending or url~=pending then return end
@@ -273,6 +288,7 @@ function B.uninstall()
   B.lifecycleHandlers={}
   if ArkadiaRadar and ArkadiaRadar.uninstall then ArkadiaRadar.uninstall() end
   if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
+  if ArkadiaCalendar then ArkadiaCalendar.stop() end
   for _,field in ipairs({"doneHandler","errorHandler","packageHandler"}) do
     local id=B[field];if id then pcall(killAnonymousEventHandler,id) end
     B[field]=nil
@@ -289,7 +305,7 @@ B.configAlias=tempAlias("^/bot(?:\\s+(.*))?\\s*$",function()
   local module,rest=raw:match("^(%S+)%s*(.*)$")
   if not module or module=="help" then B.command("help","","");return end
   local command,args=rest:match("^(%S+)%s*(.*)$")
-  B.command(module,command or (module=="update" and "now" or "help"),args or "")
+  B.command(module,command or (module=="update" and "now" or module=="calendar" and "list" or "help"),args or "")
 end)
 B.shortAliases.radar=tempAlias("^/radar(?:\\s+(.*))?$",function()
   local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
@@ -301,6 +317,11 @@ B.shortAliases.mob=tempAlias("^/mob(?:\\s+(.*))?$",function()
   local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true,status=true}
   if cmd and commands[cmd] then B.command("mob",cmd,args)
   else B.command("mob","list",raw) end
+end)
+B.shortAliases.calendar=tempAlias("^/kal(?:\\s+(.*))?$",function()
+  local raw=(matches[2] or ""):match("^%s*(.-)%s*$"):lower()
+  if raw=="" or raw=="ishtar" or raw=="imperium" or raw=="all" then B.command("calendar","list",raw)
+  else local cmd,args=raw:match("^(%S+)%s*(.*)$");B.command("calendar",cmd,args) end
 end)
 B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
   if name=="ArkadiaBot" or name=="ArkadiaBot.mpackage" then B.uninstall() end

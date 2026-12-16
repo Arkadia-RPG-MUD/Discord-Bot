@@ -19,7 +19,7 @@ end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.9.8"
+ArkadiaBot.version = "0.10.0"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -144,7 +144,7 @@ local function takeRequest(url)
   return p
 end
 local function operation(p) return p.module.." "..p.command end
-function ArkadiaBot.request(module, command, params)
+function ArkadiaBot.request(module, command, params, callback)
   if ArkadiaBot.url=="" or ArkadiaBot.token=="CHANGE_ME" or ArkadiaBot.token=="" then
     out("\n[bot] Ustaw serwer i token API: /bot config help.\n")
     return
@@ -153,14 +153,15 @@ function ArkadiaBot.request(module, command, params)
   if next(data.params) == nil then data.params = {status="active"} end
   ArkadiaBot.requestSerial=(ArkadiaBot.requestSerial or 0)+1
   local url=ArkadiaBot.url.."?request="..string.format("%.0f",getEpoch()*1000).."-"..ArkadiaBot.requestSerial
-  local p={module=module,command=command}
+  local p={module=module,command=command,callback=callback}
   ArkadiaBot.pendingRequests[url]=p
   local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(data), url, ArkadiaBot.headers(ArkadiaBot.token)) end)
   local failure=ArkadiaBot.startError(ok,ret,err)
-  if failure then takeRequest(url);out("\n[bot] "..operation(p)..": "..failure.."\n");return end
+  if failure then takeRequest(url);if callback then callback(nil,failure);return end;out("\n[bot] "..operation(p)..": "..failure.."\n");return end
   p.timer=tempTimer(25,function()
     if ArkadiaBot.pendingRequests[url]==p then
       ArkadiaBot.pendingRequests[url]=nil
+      if callback then callback(nil,"Limit czasu odpowiedzi API (25 s).");return end
       out("\n[bot] "..operation(p)..": Limit czasu odpowiedzi API (25 s). Operacja mogla zostac wykonana; przed ponowieniem sprawdz stan.\n")
     end
   end)
@@ -271,6 +272,12 @@ end
 function ArkadiaBot.onDone(event, url, response)
   local p=takeRequest(url);if not p then return end
   local ok, data = pcall(yajl.to_value, response)
+  if p.callback then
+    if not ok or type(data)~="table" then p.callback(nil,"Nieprawidlowa odpowiedz API (JSON).");return end
+    local failure=ArkadiaBot.applicationError(data)
+    if failure then p.callback(nil,failure);return end
+    p.callback(data,nil);return
+  end
   if ok and type(data) == "string" then out("\n[bot] " .. data .. "\n"); return end
   if not ok or type(data) ~= "table" then
     local hint=type(response)=="string" and response:match("^%s*<") and "Otrzymano HTML zamiast JSON. Sprawdz adres API i proxy." or "Brak poprawnego JSON (lub odpowiedz za duza dla Mudleta)."
@@ -291,6 +298,7 @@ function ArkadiaBot.onDone(event, url, response)
 end
 function ArkadiaBot.onError(event, message, url)
   local p=takeRequest(url);if not p then return end
+  if p.callback then local detail,status=ArkadiaBot.httpError(message);p.callback(nil,detail,status);return end
   out("\n[bot] "..operation(p)..": "..ArkadiaBot.httpError(message).."\n")
 end
 if ArkadiaBot.doneHandler then killAnonymousEventHandler(ArkadiaBot.doneHandler) end

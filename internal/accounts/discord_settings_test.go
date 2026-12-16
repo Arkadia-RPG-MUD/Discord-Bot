@@ -16,6 +16,7 @@ func TestDiscordSettingsAdminAndPersistence(t *testing.T) {
 	t.Setenv("DISCORD_ROLE_IDS", "1308433936711553085,1580976246643499243")
 	t.Setenv("DISCORD_CHANNEL_ID", "1307065250084028487,1307065380782735370")
 	t.Setenv("DISCORD_PUBLIC_CARDS", "true")
+	t.Setenv("DISCORD_CALENDAR_CHANNEL_ID", "1307064927529467977")
 	t.Setenv("DISCORD_REMINDER_CHANNEL_ID", "1307064927529467976")
 	path := filepath.Join(t.TempDir(), "discord.json")
 	s, e := OpenDiscordSettings(path, DiscordFromEnv())
@@ -23,13 +24,18 @@ func TestDiscordSettingsAdminAndPersistence(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := s.Get()
-	if d.KeyChannel != "1307065250084028487" || d.MagicChannel != "1307065380782735370" || !d.PublicCards {
+	if d.KeyChannel != "1307065250084028487" || d.MagicChannel != "1307065380782735370" || !d.PublicCards || d.CalendarChannel != "1307064927529467977" {
 		t.Fatal(d)
 	}
 	bad := d
 	bad.MagicChannel = bad.KeyChannel
 	if s.Save(bad) == nil {
 		t.Fatal("same channel")
+	}
+	bad = d
+	bad.CalendarChannel = bad.KeyChannel
+	if s.Save(bad) == nil {
+		t.Fatal("calendar channel must be distinct")
 	}
 	st, e := Open(filepath.Join(t.TempDir(), "users.json"), "admin", "admin-password-1234", map[string]bool{"map": true}, true)
 	if e != nil {
@@ -55,7 +61,7 @@ func TestDiscordSettingsAdminAndPersistence(t *testing.T) {
 	if w := do("GET", "admin-cookie", nil); w.Code != 200 || !strings.Contains(w.Body.String(), d.MagicChannel) {
 		t.Fatal(w.Code, w.Body)
 	}
-	f := url.Values{"csrf": {"csrf"}, "guild": {d.Guild}, "roles": {d.Roles}, "key": {d.KeyChannel}, "magic": {d.MagicChannel}, "reminder": {"1307064927529467976"}, "public": {"on"}}
+	f := url.Values{"csrf": {"csrf"}, "guild": {d.Guild}, "roles": {d.Roles}, "key": {d.KeyChannel}, "magic": {d.MagicChannel}, "reminder": {"1307064927529467976"}, "public": {"on"}, "calendar": {d.CalendarChannel}}
 	if w := do("POST", "alice-cookie", f); w.Code != 403 {
 		t.Fatal(w.Code)
 	}

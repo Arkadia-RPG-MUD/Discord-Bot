@@ -76,7 +76,7 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	if req.Module == "info" && req.Command == "modules" {
 		u, _ := accounts.Principal(r)
 		modules := []string{}
-		for _, module := range []string{"timer", "map", "mob"} {
+		for _, module := range []string{"timer", "map", "mob", "calendar"} {
 			if (h.Accounts != nil && h.Accounts.Can(u, module)) || (h.Accounts == nil && (module == "timer" || (module == "map" && h.RadarEnabled))) {
 				modules = append(modules, module)
 			}

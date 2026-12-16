@@ -18,6 +18,7 @@ type DiscordSettings struct {
 	MagicChannel    string `json:"magic_channel_id"`
 	PublicCards     bool   `json:"public_cards"`
 	ReminderChannel string `json:"reminder_channel_id"`
+	CalendarChannel string `json:"calendar_channel_id"`
 }
 type DiscordSettingsStore struct {
 	mu    sync.RWMutex
@@ -27,7 +28,7 @@ type DiscordSettingsStore struct {
 
 func DiscordFromEnv() DiscordSettings {
 	ch := strings.Split(os.Getenv("DISCORD_CHANNEL_ID"), ",")
-	d := DiscordSettings{Guild: os.Getenv("DISCORD_GUILD_ID"), Roles: os.Getenv("DISCORD_ROLE_IDS"), KeyChannel: strings.TrimSpace(ch[0]), PublicCards: os.Getenv("DISCORD_PUBLIC_CARDS") == "true", ReminderChannel: os.Getenv("DISCORD_REMINDER_CHANNEL_ID")}
+	d := DiscordSettings{Guild: os.Getenv("DISCORD_GUILD_ID"), Roles: os.Getenv("DISCORD_ROLE_IDS"), KeyChannel: strings.TrimSpace(ch[0]), PublicCards: os.Getenv("DISCORD_PUBLIC_CARDS") == "true", ReminderChannel: os.Getenv("DISCORD_REMINDER_CHANNEL_ID"), CalendarChannel: os.Getenv("DISCORD_CALENDAR_CHANNEL_ID")}
 	if len(ch) > 1 {
 		d.MagicChannel = strings.TrimSpace(ch[1])
 	}
@@ -42,7 +43,8 @@ func (d *DiscordSettings) Validate() error {
 	d.KeyChannel = strings.TrimSpace(d.KeyChannel)
 	d.MagicChannel = strings.TrimSpace(d.MagicChannel)
 	d.ReminderChannel = strings.TrimSpace(d.ReminderChannel)
-	for _, id := range []string{d.Guild, d.KeyChannel, d.MagicChannel, d.ReminderChannel} {
+	d.CalendarChannel = strings.TrimSpace(d.CalendarChannel)
+	for _, id := range []string{d.Guild, d.KeyChannel, d.MagicChannel, d.ReminderChannel, d.CalendarChannel} {
 		if id != "" && !validSnowflake(id) {
 			return fmt.Errorf("Nieprawidlowe Discord ID")
 		}
@@ -69,7 +71,8 @@ func (d *DiscordSettings) Validate() error {
 	if d.MagicChannel != "" && d.MagicChannel == d.KeyChannel {
 		return fmt.Errorf("Kanaly kluczy i magii musza byc rozne")
 	}
-	if (d.KeyChannel != "" || d.MagicChannel != "" || d.ReminderChannel != "" || d.Roles != "") && d.Guild == "" {
+	if d.CalendarChannel != "" && (d.CalendarChannel == d.KeyChannel || d.CalendarChannel == d.MagicChannel || d.CalendarChannel == d.ReminderChannel) {return fmt.Errorf("Kanal kalendarza musi byc osobny")}
+	if (d.CalendarChannel != "" || d.KeyChannel != "" || d.MagicChannel != "" || d.ReminderChannel != "" || d.Roles != "") && d.Guild == "" {
 		return fmt.Errorf("Podaj ID serwera")
 	}
 	return nil
@@ -112,7 +115,7 @@ func (s *Store) discordPage(w http.ResponseWriter, r *http.Request, v loginSessi
 		if !parse(w, r) || !checkCSRF(w, r, v) {
 			return
 		}
-		d := DiscordSettings{Guild: r.PostForm.Get("guild"), Roles: r.PostForm.Get("roles"), KeyChannel: r.PostForm.Get("key"), MagicChannel: r.PostForm.Get("magic"), ReminderChannel: r.PostForm.Get("reminder"), PublicCards: r.PostForm.Get("public") == "on"}
+		d := DiscordSettings{Guild: r.PostForm.Get("guild"), Roles: r.PostForm.Get("roles"), KeyChannel: r.PostForm.Get("key"), MagicChannel: r.PostForm.Get("magic"), ReminderChannel: r.PostForm.Get("reminder"), CalendarChannel: r.PostForm.Get("calendar"), PublicCards: r.PostForm.Get("public") == "on"}
 		if e := s.Discord.Save(d); e != nil {
 			http.Error(w, e.Error(), 400)
 			return
@@ -128,4 +131,4 @@ func (s *Store) discordPage(w http.ResponseWriter, r *http.Request, v loginSessi
 	}{s.Discord.Get(), v.CSRF, message})
 }
 
-const discordHTML = `{{if .Message}}<p class="notice" role="status">{{.Message}}</p>{{end}}<section><form method="post" data-live><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="fields"><label>ID serwera <input name="guild" inputmode="numeric" value="{{.D.Guild}}"></label><label class="wide">ID ról (oddzielone przecinkiem)<textarea name="roles">{{.D.Roles}}</textarea><small>Role uprawniają do komend niezależnie od kont WWW.</small></label><label>Kanał kluczy <input name="key" inputmode="numeric" value="{{.D.KeyChannel}}"></label><label>Kanał magii <input name="magic" inputmode="numeric" value="{{.D.MagicChannel}}"></label><label>Kanał przypomnień <input name="reminder" inputmode="numeric" value="{{.D.ReminderChannel}}"></label><label><input type="checkbox" name="public" {{if .D.PublicCards}}checked{{end}}> Publiczne karty (gdy rejestr jest wyłączony)</label></div><p class="notice">Rejestry są publiczne w ramach uprawnień kanału. Zmiany wymagają restartu usługi. Token bota, Application ID i Public Key pozostają w .env.</p><div class="actions"><button class="primary">Zapisz konfigurację</button></div></form></section>`
+const discordHTML = `{{if .Message}}<p class="notice" role="status">{{.Message}}</p>{{end}}<section><form method="post" data-live><input type="hidden" name="csrf" value="{{.CSRF}}"><div class="fields"><label>ID serwera <input name="guild" inputmode="numeric" value="{{.D.Guild}}"></label><label class="wide">ID ról (oddzielone przecinkiem)<textarea name="roles">{{.D.Roles}}</textarea><small>Role uprawniają do komend niezależnie od kont WWW.</small></label><label>Kanał kluczy <input name="key" inputmode="numeric" value="{{.D.KeyChannel}}"></label><label>Kanał magii <input name="magic" inputmode="numeric" value="{{.D.MagicChannel}}"></label><label>Kanał kalendarza <input name="calendar" inputmode="numeric" value="{{.D.CalendarChannel}}"></label><label>Kanał przypomnień <input name="reminder" inputmode="numeric" value="{{.D.ReminderChannel}}"></label><label><input type="checkbox" name="public" {{if .D.PublicCards}}checked{{end}}> Publiczne karty (gdy rejestr jest wyłączony)</label></div><p class="notice">Rejestry są publiczne w ramach uprawnień kanału. Zmiany wymagają restartu usługi. Token bota, Application ID i Public Key pozostają w .env.</p><div class="actions"><button class="primary">Zapisz konfigurację</button></div></form></section>`

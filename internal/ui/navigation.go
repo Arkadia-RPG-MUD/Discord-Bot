@@ -14,7 +14,7 @@ import (
 // Account middleware builds it from the authenticated user's permissions.
 type Navigation struct {
 	Name, Character, CSRF string
-	Timer, Radar, Mob     bool
+	Timer, Radar, Mob, Calendar bool
 	Admin, Discord        bool
 	Legacy                bool
 	MapAdmin              bool // Legacy Basic Auth map administration.
@@ -73,6 +73,9 @@ func Menu(r *http.Request, fallback ...Navigation) template.HTML {
 	}
 	if n.Mob {
 		d.Primary = append(d.Primary, link("/mobs", "Mob Tracker"))
+	}
+	if n.Calendar {
+		d.Primary = append(d.Primary, link("/calendar", "Kalendarz"))
 	}
 	if n.Admin && !n.Legacy {
 		d.AdminLinks = append(d.AdminLinks, link("/admin", "Użytkownicy"))

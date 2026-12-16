@@ -6,6 +6,13 @@ import "strings"
 // A hidden or disabled module is not named even when requested directly.
 func mudletHelp(target string, can func(string) bool) (string, bool) {
 	sections := []struct{ module, text string }{
+		{"calendar", `Kalendarz Arkadii:
+/kal - swieta biezacej domeny
+/kal ishtar|imperium - inna domena
+/kal status - stan synchronizacji
+/kal sync - wysyla komende czas na wyrazne zadanie
+/kal on|off - pasywna synchronizacja
+/bot calendar help`},
 		{"config", `Konfiguracja:
 /bot config server URL
 /bot config token TOKEN

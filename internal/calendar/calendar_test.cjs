@@ -37,3 +37,14 @@ assert.equal(solarAt(sample({...solarBase,checked_at:0},0,0),0),null);
 const expired=sample({...base,gmcp_at:100,checked_at:21701,date_checked_at:21701,server_now:21701,server_now_ms:21701000},0,0);
 assert.equal(clock(expired,0).status,"approximate");
 console.log("Calendar WWW: solar countdowns, season and year transitions, measured lock expiry PASS");
+
+const {daylightAt}=require("./calendar.js");
+// GMCP wins even when the forecast table says night, without an anchor.
+const dayView={...solarBase,daylight:"day",daylight_source:"gmcp",daylight_at:1000,phase_seconds:17*120+60};
+const dayModel=sample(dayView,0,0);
+assert.equal(daylightAt(dayModel,0,solarAt(dayModel,0)),"Dzień (GMCP)");
+assert.equal(daylightAt(dayModel,181000,solarAt(dayModel,181000)),"Noc (prognoza)");
+const noAnchor=sample({...dayView,checked_at:0,daylight:"night"},0,0);
+assert.equal(daylightAt(noAnchor,0,null),"Noc (GMCP)");
+assert.equal(daylightAt(noAnchor,181000,null),"");
+console.log("Calendar WWW: current GMCP sky overrides seasonal forecast; expiry and no-anchor case PASS");

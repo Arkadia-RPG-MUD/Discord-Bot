@@ -56,6 +56,14 @@
     }
     return {daylight:dayPhase>=current.p.dawn*120&&dayPhase<current.p.dusk*120,dawn:next("dawn"),dusk:next("dusk")};
   }
+  function daylightAt(model,now,sun) {
+    const v=model.view;
+    const c=clock(model,now);
+    if(v.daylight_source==="gmcp"&&Number.isFinite(v.daylight_at)&&c.serverTime-v.daylight_at<=180&&c.serverTime>=v.daylight_at&&(v.daylight==="day"||v.daylight==="night")){
+      return (v.daylight==="day"?"Dzień":"Noc")+" (GMCP)";
+    }
+    return sun?(sun.daylight?"Dzień":"Noc")+" (prognoza)":"";
+  }
   function solarRemaining(sec) {const n=Math.max(0,Math.ceil(sec));return pad(Math.floor(n/60))+"m "+pad(n%60)+"s";}
   function eventState(e, now) {
     const active = e.start <= now && now < e.end;
@@ -69,7 +77,7 @@
   // Testable without DOM or npm. In the browser, bootstrap the authenticated
   // page; the same functions are executed in the production UI.
   if (typeof module === "object" && module.exports) {
-    module.exports = {sample, clock, eventState, solarAt, solarRemaining};
+    module.exports = {sample, clock, eventState, solarAt, solarRemaining, daylightAt};
     return;
   }
   const main = document.querySelector("[data-calendar-zone]");
@@ -95,7 +103,7 @@
     const el = card.el;
     put(el.querySelector("[data-sync]"), v.checked_at ?
       "Ostatni pomiar: " + dateTime(v.checked_at) +
-      (v.status === "approximate" && v.uncertainty_seconds > 0 ? " · ±" + v.uncertainty_seconds + " s RL" : "") +
+      (v.status === "approximate" && v.uncertainty_seconds > 0 ? " · do " + v.uncertainty_seconds + " s RL" : "") +
       (v.sync_source === "gmcp" ? " · kotwica GMCP" : v.sync_source === "czas" ? " · kotwica czas" : "") :
       "Ostatni pomiar: brak");
     put(el.querySelector("[data-edge]"), v.gmcp_at ?
@@ -109,7 +117,7 @@
     stat("observations",[num("observations"),num("dates"),num("gmcp")].join(" / "));
     stat("accepted",[num("accepted"),num("duplicates")].join(" / "));
     stat("rejected",[num("pending"),num("rejected")].join(" / "));
-    stat("conflicts",num("conflicts"));
+    stat("conflicts",num("conflicts")+" / "+num("recalibrations"));
     stat("locks",[num("dawn_locks"),num("dusk_locks")].join(" / "));
     stat("last-lock",st.last_lock_at?dateTime(st.last_lock_at):"—");
     stat("corrections",num("corrections"));
@@ -146,7 +154,7 @@
       put(status, labels[c.status] || c.status);
       status.className = "pill " + (c.status === "locked" ? "ok" : "warn");
       const sun=solarAt(card.model,now);
-      put(el.querySelector("[data-daylight]"),sun?(sun.daylight?"Dzień":"Noc"):"");
+      put(el.querySelector("[data-daylight]"),daylightAt(card.model,now,sun));
       for(const kind of ["dawn","dusk"]){
         const cell=el.querySelector('[data-solar="'+kind+'"]'), e=sun&&sun[kind];
         put(cell.querySelector("[data-solar-hour]"),e?e.hour+" IG":"--:--");

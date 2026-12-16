@@ -1,6 +1,14 @@
-# Arkadia Bot — framework gildii v0.10.2
+# Arkadia Bot — framework gildii v0.10.3
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.3 — autorytatywna godzina z czas, GMCP i odzyskiwanie LOCK
+
+- Poprawka po rzeczywistym logu 30 Velen: przejście GMCP otrzymało 18:00 według tabeli, gra potwierdziła 19:00. Tabela wschodu/zmierzchu nie zmienia już kotwicy; różnica z tabelą jest wyłącznie diagnostyczna. Przy przybliżonym zegarze przejście jest przypisywane do kolejnej pełnej godziny (tak jak w publicznym [pasku czasu](https://packages.mudlet.org/packages/pasek-kalendarz-arkadia)); przy LOCK stosujemy najbliższą pełną godzinę, żeby opóźnienie pojedynczego eventu nie powodowało skoku o godzinę.
+- `czas`: data i pełna godzina mają bezwzględny priorytet. Zgodna pełna godzina zachowuje minuty; niezgodność natychmiast ustawia zgłoszoną godzinę z minutą 00, resetuje LOCK, usuwa oczekujące przejście i czeka na kolejne rzeczywiste GMCP. Minuty przybliżone: błąd maksymalnie 1h IG (120 s RL) po rekalibracji. Nie potrzebujemy drugiego konta. Stare/duplikowane obserwacje przejścia sprzed resetu nie mogą natychmiast przywrócić LOCK. Autoryzowany użytkownik modułu może więc zmienić wspólną godzinę; tokeny należy przydzielać zaufanym graczom.
+- NOC/DZIEŃ: Mudlet korzysta z `gmcp.room.time.daylight`, także bez kotwicy. Początkowa migawka i kolejne migawki (co najwyżej raz na minutę RL, podczas odbioru GMCP) są przekazywane na backend oddzielnie od pomiarów przejścia. Nie ustanawiają LOCK. WWW/Discord wykorzystują świeżą flagę do 180 s RL, potem oznaczają stan jako prognozę. Prognozy terminów wschodu/zmierzchu pozostają tabelaryczne.
+- Mudlet zachowuje ostatnią znaną domenę, gdy GMCP nie zawiera map.domain, np. w podziemiu. Przy rzeczywistej zmianie domeny pierwszy odczyt to nowa migawka, a nie przejście. Powtórzone identyczne linie `czas` w ciągu sekundy są pomijane. `/kal` bez znanej domeny pokazuje obie.
+- Statystyki obejmują rekalibracje po rozbieżności; zachowane dane poprzednich wersji. Migawki stanu dnia/nocy nie zwiększają liczby pomiarów zegara. Stare kotwice pozostają czytelne. Po wdrożeniu backendu i Mudleta wykonaj `/kal sync` (lub `czas`) przy niezgodności. Następny rzeczywisty event GMCP ponownie ustanowi LOCK. Klient nie wysyła automatycznie żadnych komend do gry.
 
 ## v0.10.2 — LOCK, statystyki, wschód i zmierzch oraz zegar Mudleta
 

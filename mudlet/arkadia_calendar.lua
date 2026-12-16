@@ -6,11 +6,12 @@ local K=ArkadiaCalendar
 local B=ArkadiaBot
 local label={waiting="BRAK SYNC",approximate="PRZYBLIZONY",locked="LOCK",conflict="ROZBIEZNOSC",stale="NIEAKTUALNY"}
 local function say(s) echo("\n[KAL] "..B.safeMessage(s).."\n") end
-local function domain()
+local function rawDomain()
   local info=gmcp and gmcp.room and gmcp.room.info
   local d=info and info.map and info.map.domain
   if type(d)=="string" then d=d:lower();if d=="ishtar" or d=="imperium" then return d end end
 end
+local function domain() return rawDomain() or K.observedDomain or K.domain end
 local function connected() local _,_,ok=getConnectionInfo();return ok==true end
 -- GMCP supplies a day/night flag, not a room-specific light level.
 -- Match the flag across locations in the same domain.
@@ -43,7 +44,7 @@ local function reportError(err,status,manual)
 end
 local function statusLine(v)
   local text=(label[v.status] or "NIEZNANY")..(v.date and v.date~="" and (" | "..v.date.." "..v.hour.." IG") or "")
-  if v.status=="approximate" and type(v.uncertainty_seconds)=="number" and v.uncertainty_seconds>0 then text=text.." | +/-"..v.uncertainty_seconds.."s RL" end
+  if v.status=="approximate" and type(v.uncertainty_seconds)=="number" and v.uncertainty_seconds>0 then text=text.." | do "..v.uncertainty_seconds.."s RL" end
   return text
 end
 local function showStats(v)
@@ -51,7 +52,7 @@ local function showStats(v)
   if type(st)~="table" then say("Brak statystyk. Zaktualizuj backend.");return end
   local function num(k) return tonumber(st[k]) or 0 end
   say("Statystyki "..v.domain.." | obserwacje: "..num("observations").." (czas: "..num("dates")..", GMCP: "..num("gmcp")..")")
-  say("Przyjete: "..num("accepted").." | duplikaty: "..num("duplicates").." | oczekujace: "..num("pending").." | odrzucone: "..num("rejected").." | konflikty: "..num("conflicts"))
+  say("Przyjete: "..num("accepted").." | duplikaty: "..num("duplicates").." | oczekujace: "..num("pending").." | odrzucone: "..num("rejected").." | konflikty: "..num("conflicts").." | rekalibracje: "..num("recalibrations"))
   say("LOCK wschody: "..num("dawn_locks").." | zmierzchy: "..num("dusk_locks").." | korekty: "..num("corrections"))
   if num("last_lock_at")>0 then say("Ostatni nowy LOCK: "..math.max(0,math.floor(((v.server_now or 0)-num("last_lock_at"))/60)).." min temu") end
   if num("corrections")>0 then
@@ -64,6 +65,9 @@ local function show(v,rows,stats)
   if type(v.note)=="string" and v.note~="" then say(v.note) end
   if v.checked_at and v.checked_at>0 then say("Ostatni pomiar: "..math.max(0,math.floor((v.server_now-v.checked_at)/60)).." min temu") end
   if v.gmcp_at and v.gmcp_at>0 then say("Ostatni GMCP: "..(v.gmcp_kind=="dawn" and "wschod" or "zachod").." | "..math.max(0,math.floor((v.server_now-v.gmcp_at)/60)).." min temu") end
+  if v.daylight=="day" or v.daylight=="night" then
+    say("Pora: "..(v.daylight=="day" and "DZIEN" or "NOC").." ("..(v.daylight_source=="gmcp" and "GMCP" or "prognoza")..")")
+  end
   if type(v.solar)=="table" then
     for _,x in ipairs({{"Wschod",v.solar.dawn},{"Zmierzch",v.solar.dusk}}) do
       local e=x[2]
@@ -138,6 +142,9 @@ function K.clockState(d,now)
   end
   local dawn,dusk=solar("dawn"),solar("dusk")
   local daylight=dayPhase>=p.dawn*120 and dayPhase<p.dusk*120
+  if v.daylight_source=="gmcp" and type(v.daylight_at)=="number" and nowRL-v.daylight_at<=180 and (v.daylight=="day" or v.daylight=="night") then
+    daylight=v.daylight=="day"
+  end
   return {status=status,date=date,day=dayIndex+1,yearDays=days,
     hour=pad(math.floor(minute/60))..":"..pad(minute%60),daylight=daylight,dawn=dawn,dusk=dusk}
 end
@@ -172,11 +179,12 @@ function K.renderClock()
   local v=K.clockState(d,getEpoch())
   local title=d=="ishtar" and "ISHTAR" or d=="imperium" and "IMPERIUM" or "ARKADIA"
   local html
+  local day=nil
+  if K.domain==d then day=K.daylight end
+  if day==nil and v then day=v.daylight end
+  local sky=day==true and "DZIEN" or day==false and "NOC" or "--"
   if v then
-    local day=K.domain==d and K.daylight
-    if day==nil or K.domain~=d then day=v.daylight end
     local color=v.status=="locked" and "#82d9af" or "#f2c579"
-    local sky=day and "DZIEN" or "NOC"
     local edge,name=v.dawn,"Wschod"
     if v.dusk.left<v.dawn.left then edge,name=v.dusk,"Zmierzch" end
     html='<center><span style="font-size:10pt;color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..
@@ -185,7 +193,7 @@ function K.renderClock()
       escapeHTML(v.date)..' ('..v.day..'/'..v.yearDays..')</span><br>'..
       '<span style="font-size:10pt;color:#e8c58a;">'..name..' '..edge.hour..' IG &nbsp;|&nbsp; za '..countdown(edge.left)..' RL</span></center>'
   else
-    html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">/kal sync</span></center>'
+    html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">/kal sync</span></center>'
   end
   if html~=K.widgetHTML then
     pcall(echo,K.widgetName,html);K.widgetHTML=html
@@ -248,19 +256,29 @@ local function observation(d,kind,line)
   if not K.enabled or not connected() or not d then return end
   local g=K.generation
   local manual=kind=="date"
+  local snapshot=kind=="daylight"
   local sentAt=getEpoch()
   local observedAt=observationTime()
-  if not manual then say("GMCP: "..(kind=="dawn" and "wschod" or "zachod").." ("..d..") - synchronizuje zegar.") end
-  B.request("calendar","observe",{domain=d,kind=kind,line=line or "",observed_at=tostring(observedAt)},function(v,err,status)
+  if not manual and not snapshot then say("GMCP: "..(kind=="dawn" and "wschod" or "zachod").." ("..d..") - synchronizuje zegar.") end
+  local params={domain=d,kind=kind,line=line or "",observed_at=tostring(observedAt)}
+  if snapshot then params.daylight=K.daylight and "day" or "night" end
+  B.request("calendar","observe",params,function(v,err,status)
     if g~=K.generation then return end
-    if err then reportError(err,status,true);return end
+    if err then reportError(err,status,not snapshot);return end
     if type(v)~="table" or type(v.view)~="table" then reportError("Nieprawidlowa odpowiedz synchronizacji.",nil,manual);return end
     remember(v.view,sentAt)
+    if snapshot then return end
     -- Every actual transition gets an acknowledgment, also on an existing LOCK.
     say(B.safeMessage(v.message).." | "..statusLine(v.view))
     if not v.accepted then K.lastErrorAt=getEpoch() end
     K.lastStatus=v.view.status
   end)
+end
+local function sendSky(d,force)
+  if not d or K.daylight==nil or K.awaitTime then return end
+  if not force and K.skySentAt and getEpoch()-K.skySentAt<60 then return end
+  K.skySentAt=getEpoch()
+  observation(d,"daylight")
 end
 function K.onDate(line)
   if type(line)~="string" or #line>512 then return end
@@ -269,18 +287,22 @@ function K.onDate(line)
   if l:find("rachuby czasu starszego ludu",1,true) then d="ishtar"
   elseif l:find("kalendarza imperialnego",1,true) then d="imperium" end
   if not d then return end -- the date line identifies the domain even if GMCP info is delayed
+  local t=getEpoch()
+  if K.lastDateLine==line and K.lastDateAt and t-K.lastDateAt<1 then return end
+  K.lastDateLine=line;K.lastDateAt=t
   K.observedDomain=d
+  if not rawDomain() and K.domain~=d then K.domain=d;K.daylight=nil;K.awaitTime=true;K.skySentAt=nil end
   observation(d,"date",line)
 end
 function K.onTime(event)
   if not K.enabled or not connected() then return end
   local d=domain()
   local t=gmcp and gmcp.room and gmcp.room.time
-  if not d then K.daylight=nil;K.domain=nil;K.awaitTime=true;return end
+  if not d then K.daylight=nil;K.awaitTime=true;return end
   if K.domain~=d then
     -- Do not compare daylight from two different domains. room.info can
     -- precede the new domain's room.time, whose first snapshot is a baseline.
-    K.domain=d;K.daylight=nil;K.awaitTime=true
+    K.domain=d;K.observedDomain=d;K.daylight=nil;K.awaitTime=true;K.skySentAt=nil
     K.fetch(d,false,false)
   end
   if K.awaitTime and event~="gmcp.room.time" and event~=nil then return end
@@ -289,14 +311,17 @@ function K.onTime(event)
   K.awaitTime=false
   local old=K.daylight
   K.daylight=daylight -- repeated room.info/objects.data must not resend the edge
-  if old~=nil and old~=daylight then observation(d,daylight and "dawn" or "dusk") end
+  if old~=nil and old~=daylight then
+    K.skySentAt=getEpoch()
+    observation(d,daylight and "dawn" or "dusk")
+  else sendSky(d,old==nil) end
   K.renderClock()
 end
 function K.onRoom() K.onTime("gmcp.room.info") end
 function K.start()
   if K.enabled then return end
   K.enabled=true;K.generation=K.generation+1
-  K.domain=domain();K.daylight=nil;K.awaitTime=false;K.observedDomain=nil
+  K.domain=rawDomain();K.daylight=nil;K.awaitTime=false;K.observedDomain=K.domain;K.skySentAt=nil
   -- Seed a baseline from the latest snapshot on startup (never report it).
   local time=gmcp and gmcp.room and gmcp.room.time
   if K.domain and time then K.daylight=daylightValue(time.daylight) end
@@ -307,6 +332,7 @@ function K.start()
     registerAnonymousEventHandler("gmcp.objects.data",K.onTime)
   }
   K.fetch(K.domain,false,false)
+  sendSky(K.domain,true)
   ensureClock()
   K.schedulePoll()
   say("Pasywna synchronizacja wlaczona. /kal - kalendarz, /kal sync - komenda czas.")
@@ -326,7 +352,7 @@ function K.stop()
   if K.trigger then pcall(killTrigger,K.trigger);K.trigger=nil end
   if K.pollTimer then pcall(killTimer,K.pollTimer);K.pollTimer=nil end
   for _,id in ipairs(K.handlers or {}) do pcall(killAnonymousEventHandler,id) end
-  K.handlers={};K.models={};K.daylight=nil;K.domain=nil;K.awaitTime=nil;K.observedDomain=nil;K.lastView=nil;K.lastStatus=nil;K.autoStates=nil;K.clockOffset=nil;K.clockSampleAt=nil
+  K.handlers={};K.models={};K.daylight=nil;K.domain=nil;K.awaitTime=nil;K.observedDomain=nil;K.lastView=nil;K.lastStatus=nil;K.autoStates=nil;K.clockOffset=nil;K.clockSampleAt=nil;K.skySentAt=nil;K.lastDateLine=nil;K.lastDateAt=nil
 end
 function K.command(cmd,arg)
   if cmd=="sync" then
@@ -338,7 +364,7 @@ function K.command(cmd,arg)
   end
   if cmd=="list" or cmd=="status" or cmd=="stats" then
     local d=(arg or ""):lower()
-    if d=="" then d=domain() or K.observedDomain;if not d and cmd~="list" then d="all" end end
+    if d=="" then d=domain() or K.observedDomain;if not d then d="all" end end
     if d~="ishtar" and d~="imperium" and d~="all" then say("Nieznana domena. Wpisz czas lub /kal ishtar albo /kal imperium.");return end
     K.fetch(d,true,cmd=="list",cmd=="stats");return
   end

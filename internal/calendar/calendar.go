@@ -51,6 +51,12 @@ type Anchor struct {
  Radius int64 `json:"uncertainty_seconds"`
  Checked int64 `json:"checked_at"`
  DateChecked int64 `json:"date_checked_at"`
+ DateAt int64 `json:"date_observed_at,omitempty"`
+ // In hour-floor mode Phase is the lower bound and Radius is half the width.
+ HourFloor bool `json:"hour_floor,omitempty"`
+ ResetAt int64 `json:"recalibrated_at,omitempty"`
+ PriorEdgeAt int64 `json:"invalidated_gmcp_at,omitempty"`
+ PriorEdgeKind string `json:"invalidated_gmcp_kind,omitempty"`
  Conflict int64 `json:"conflict_at,omitempty"`
  EdgeAt int64 `json:"gmcp_at,omitempty"`
  EdgeKind string `json:"gmcp_kind,omitempty"`
@@ -60,25 +66,31 @@ type Anchor struct {
 // Legacy interval intersections with small radius are NOT a measured lock.
 func (a Anchor) hasLock() bool {return a.EdgeAt>0&&a.Source=="gmcp"&&(a.EdgeKind=="dawn"||a.EdgeKind=="dusk")}
 func (a Anchor) phase(now,cycle int64) int64 {return mod(a.Phase+now-a.At,cycle)}
-type candidate struct {Anchor; Actor string}
 type transition struct {At int64; Kind string}
+// This short-lived observation is intentionally independent of the clock.
+type skySample struct {At int64; Daylight string; Edge bool}
+const skyTTL int64 = 180
+func(s *Service) recordSky(d,daylight string,at int64,edge bool){
+ old:=s.sky[d]
+ if at>old.At||(at==old.At&&(edge||!old.Edge)){s.sky[d]=skySample{at,daylight,edge}}
+}
 type Service struct {
  mu sync.Mutex
  path string
  zone *time.Location
  clocks map[string]Anchor
  stats map[string]SyncStats
- candidates map[string]candidate
+ sky map[string]skySample
  pending map[string]transition
  last map[string]time.Time
  now func() time.Time
 }
 func Open(path string, zone *time.Location) (*Service,error) {
  if zone==nil{zone=time.UTC}
- s:=&Service{path:path,zone:zone,clocks:map[string]Anchor{},stats:map[string]SyncStats{},candidates:map[string]candidate{},pending:map[string]transition{},last:map[string]time.Time{},now:time.Now}
+ s:=&Service{path:path,zone:zone,clocks:map[string]Anchor{},stats:map[string]SyncStats{},sky:map[string]skySample{},pending:map[string]transition{},last:map[string]time.Time{},now:time.Now}
  b,e:=os.ReadFile(path)
  if e==nil {if e=json.Unmarshal(b,&s.clocks);e!=nil{return nil,e};if s.clocks==nil{return nil,fmt.Errorf("invalid calendar state")}
-  for d,a:=range s.clocks {c:=yearSeconds(d);if c==0||a.Phase<0||a.Phase>=c||a.Radius<0||a.Radius>90||a.At<=0||a.Checked<=0||a.DateChecked<=0||a.Checked<a.DateChecked||a.At>a.Checked||a.Conflict<0||a.EdgeAt<0||a.EdgeAt>a.Checked{return nil,fmt.Errorf("invalid calendar anchor: %s",d)}}
+  for d,a:=range s.clocks {c:=yearSeconds(d);if c==0||a.Phase<0||a.Phase>=c||a.Radius<0||a.Radius>90||a.At<=0||a.Checked<=0||a.DateChecked<=0||a.Checked<a.DateChecked||a.DateAt<0||a.DateAt>a.DateChecked||a.ResetAt<0||a.ResetAt>a.Checked||a.PriorEdgeAt<0||a.PriorEdgeAt>a.Checked||a.At>a.Checked||a.Conflict<0||a.EdgeAt<0||a.EdgeAt>a.Checked{return nil,fmt.Errorf("invalid calendar anchor: %s",d)}}
  } else if !os.IsNotExist(e){return nil,e}
  s.loadStats()
  return s,nil
@@ -109,6 +121,9 @@ type View struct {
  Source string `json:"sync_source,omitempty"`
  EdgeAt int64 `json:"gmcp_at,omitempty"`
  EdgeKind string `json:"gmcp_kind,omitempty"`
+ Daylight string `json:"daylight,omitempty"`
+ DaylightSource string `json:"daylight_source,omitempty"`
+ DaylightAt int64 `json:"daylight_at,omitempty"`
  Solar *SolarView `json:"solar,omitempty"`
  Stats SyncStats `json:"stats"`
  Events []Event `json:"events"`
@@ -117,6 +132,7 @@ type View struct {
 func remaining(sec int64) string {if sec<=0{return "teraz"};m:=(sec+59)/60;if m>=1440{return fmt.Sprintf("%dd %dh %02dm",m/1440,m%1440/60,m%60)};return fmt.Sprintf("%dh %02dm",m/60,m%60)}
 func (s *Service) view(d string, now int64) View {
  v:=View{Domain:d,Status:"waiting",Now:now,NowMS:now*1000,Cycle:yearSeconds(d),Periods:calendars[d],Stats:s.stats[d],Events:[]Event{}}
+ if sky:=s.sky[d];sky.At>0&&now>=sky.At&&now-sky.At<=skyTTL{v.Daylight=sky.Daylight;v.DaylightSource="gmcp";v.DaylightAt=sky.At}
  a,ok:=s.clocks[d];if !ok{v.Note="Brak kotwicy. W grze wpisz czas.";return v}
  cycle:=yearSeconds(d)
  phase:=a.phase(now,cycle)
@@ -125,12 +141,14 @@ func (s *Service) view(d string, now int64) View {
  v.Date=dateLabel(d,day);v.Hour=fmt.Sprintf("%02d:%02d",minute/60,minute%60)
  v.Checked=a.Checked;v.DateChecked=a.DateChecked;v.Uncertainty=max(1,a.Radius)
  v.Status="approximate"
+ if a.HourFloor{v.Uncertainty=min(hourSeconds,max(1,2*a.Radius))}
  if a.hasLock()&&now>=a.EdgeAt&&now-a.EdgeAt<=staleAfter{v.Status="locked";v.Uncertainty=0}
  if a.hasLock()&&now-a.EdgeAt>staleAfter{v.Uncertainty=0;v.Note="Brak swiezego przejscia GMCP. Oczekiwanie na wschod lub zachod."}
  if a.Diagnostic!=""{v.Note=a.Diagnostic}
- if a.Conflict!=0&&a.Conflict>=a.Checked {v.Status="conflict";v.Uncertainty=a.Radius;v.Note="Rozbieznosc obserwacji. Oczekiwanie na potwierdzenie czasu."}
+ if a.Conflict!=0&&a.Conflict>=a.Checked {v.Status="conflict";v.Uncertainty=a.Radius;v.Note="Wykryto starsza rozbieznosc. Wpisz czas, aby skalibrowac zegar od nowa."}
  if now-a.Checked>staleAfter||(a.EdgeAt==0&&now-a.DateChecked>dateStaleAfter)||now<a.Checked {v.Status="stale";v.Uncertainty=a.Radius;v.Note="Prognoza z nieaktualnej kotwicy. Potrzebna nowa obserwacja daty."}
  v.Solar=s.solar(d,phase,now)
+ if v.Daylight==""{v.Daylight="night";if v.Solar.Daylight{v.Daylight="day"};v.DaylightSource="forecast"}
  v.Events=s.events(d,phase,now)
  return v
 }
@@ -158,54 +176,30 @@ func(s *Service) write(d string,a Anchor) error {
  if e:=accounts.AtomicJSON(s.path,next);e!=nil{return fmt.Errorf("Nie mozna zapisac kotwicy kalendarza")}
  s.clocks=next;return nil
 }
-// intersection narrows two independently observed intervals around the current prediction.
-// The intervals are aligned across year rollover before intersecting.
-func intersect(a,b Anchor,now,cycle int64)(Anchor,bool){
- p:=a.phase(now,cycle);q:=p+delta(b.phase(now,cycle),p,cycle)
- lo,hi:=max(p-a.Radius,q-b.Radius),min(p+a.Radius,q+b.Radius)
- if hi<lo{return Anchor{},false}
- merged:=Anchor{Phase:mod((lo+hi)/2,cycle),At:now,Radius:(hi-lo+1)/2,Checked:now,DateChecked:max(a.DateChecked,b.DateChecked),Source:"czas"}
- if a.EdgeAt>b.EdgeAt {merged.EdgeAt=a.EdgeAt;merged.EdgeKind=a.EdgeKind;merged.Diagnostic=a.Diagnostic}else if b.EdgeAt>0{merged.EdgeAt=b.EdgeAt;merged.EdgeKind=b.EdgeKind;merged.Diagnostic=b.Diagnostic}
- return merged,true
-}
-// A GMCP edge is an observed full hour, not a coarse "czas" measurement.
-// Use the seasonal table to disambiguate an approximate first clock.
-// After a precise edge, the next boundary is the full hour closest to the
-// extrapolated clock. A table mismatch is diagnostic, as in the time bar;
-// it must not override a measured transition or reject clock correction.
-func edgePhase(d,kind string,predicted,radius int64,precise bool)(int64,string) {
+// A fresh "czas" observation supplies the authoritative date and hour.
+// On an approximate clock the next real edge is normally the next hour
+// (our reference begins at :00). With an established LOCK, small delivery
+// jitter must not advance the clock an entire hour: snap to the nearest hour.
+// The season table is diagnostic only; it is not a measurement.
+func edgePhase(d,kind string,predicted int64,precise bool)(int64,string) {
  cycle:=yearSeconds(d)
- nearest,dist:=int64(0),cycle
- for i:=-1;i<=1;i++ {
-  day:=mod(predicted/daySeconds+int64(i),cycle/daySeconds)
-  per,_:=locate(d,int(day)+1)
-  h:=per.Dawn;if kind=="dusk"{h=per.Dusk}
-  phase:=day*daySeconds+int64(h)*hourSeconds
-  if diff:=abs(delta(phase,predicted,cycle));diff<dist{nearest,dist=phase,diff}
- }
- phase:=mod(((predicted+hourSeconds/2)/hourSeconds)*hourSeconds,cycle)
- if !precise&&dist<=max(hourSeconds,radius+10){return nearest,""}
- if phase==nearest{return phase,""}
- return phase,"Godzina przejscia GMCP rozni sie od tabeli sezonowej; wykorzystano pelna godzine zegara."
+ phase:=predicted-predicted%hourSeconds
+ if (precise&&predicted%hourSeconds>=hourSeconds/2)||(!precise&&predicted%hourSeconds>=2){phase+=hourSeconds}
+ phase=mod(phase,cycle)
+ day:=int(phase/daySeconds)+1
+ p,_:=locate(d,day)
+ h:=p.Dawn;if kind=="dusk"{h=p.Dusk}
+ actual:=phase%daySeconds/hourSeconds
+ if actual==int64(h){return phase,""}
+ return phase,fmt.Sprintf("GMCP: %s o %02d:00 IG; wedlug tabeli %02d:00. Uzyto obserwacji.",kind,actual,h)
 }
-
-// A pending sunrise/sunset received before a first date (or after a long gap)
-// may establish a precise anchor once a compatible "czas" response arrives.
+// An observed edge less than an hour before the first date establishes
+// the beginning of the reported hour, regardless of the season table.
 func pendingAnchor(d string, edge transition, day,h int, sec,now int64)(Anchor,bool){
  elapsed:=sec-edge.At
- if edge.At==0||elapsed<0||elapsed>hourSeconds{return Anchor{},false}
- cycle:=yearSeconds(d)
- reported:=int64(day-1)*daySeconds+int64(h)*hourSeconds
- for i:=-1;i<=1;i++{
-  n:=mod(int64(day-1+i),cycle/daySeconds)
-  p,_:=locate(d,int(n)+1);eh:=p.Dawn;if edge.Kind=="dusk"{eh=p.Dusk}
-  edgePhase:=n*daySeconds+int64(eh)*hourSeconds
-  difference:=delta(edgePhase+elapsed,reported,cycle)
-  if difference>=-2&&difference<hourSeconds+2 {
-   return Anchor{Phase:edgePhase,At:edge.At,Radius:2,Checked:now,DateChecked:now,EdgeAt:edge.At,EdgeKind:edge.Kind,Source:"gmcp"},true
-  }
- }
- return Anchor{},false
+ if edge.At==0||elapsed<0||elapsed>=hourSeconds{return Anchor{},false}
+ phase:=int64(day-1)*daySeconds+int64(h)*hourSeconds
+ return Anchor{Phase:phase,At:edge.At,Radius:2,Checked:now,DateChecked:now,DateAt:sec,EdgeAt:edge.At,EdgeKind:edge.Kind,Source:"gmcp"},true
 }
 
 type Result struct {Message string `json:"message"`; Accepted bool `json:"accepted"`; View View `json:"view"`}
@@ -214,11 +208,18 @@ func(s *Service) observe(d,actor string,p map[string]string)(out any, err error)
  s.mu.Lock();defer s.mu.Unlock()
  now:=s.now();n:=now.Unix()
  // An edge and a date can legitimately arrive in the same second.
- kind:=p["kind"];if kind!="date"&&kind!="dawn"&&kind!="dusk"{return nil,fmt.Errorf("Nieznany rodzaj obserwacji.")}
+ kind:=p["kind"];if kind!="date"&&kind!="dawn"&&kind!="dusk"&&kind!="daylight"{return nil,fmt.Errorf("Nieznany rodzaj obserwacji.")}
  if len(s.last)>10000{for k,t:=range s.last{if now.Sub(t)>time.Minute{delete(s.last,k)}};if len(s.last)>10000{return nil,fmt.Errorf("Limit obserwacji. Sprobuj ponownie pozniej.")}}
  key:=actor+"/"+d+"/"+kind
  if t,ok:=s.last[key];ok&&now.Sub(t)<time.Second{return nil,fmt.Errorf("Za szybka kolejna obserwacja.")}
  s.last[key]=now
+ if kind=="daylight"{
+  sec,e:=strconv.ParseInt(p["observed_at"],10,64)
+  if e!=nil||sec<n-15||sec>n+3{return nil,fmt.Errorf("Nieaktualna obserwacja GMCP.")}
+  light:=p["daylight"];if light!="day"&&light!="night"{return nil,fmt.Errorf("Nieznany stan dnia/nocy.")}
+  s.recordSky(d,light,min(sec,n),false)
+  return Result{"GMCP: stan dnia/nocy zapisany.",true,s.viewAt(d,now)},nil
+ }
  st:=s.stats[d]
  if st.Since==0{st.Since=n}
  st.LastObservation=n;st.Observations++
@@ -230,7 +231,6 @@ func(s *Service) observe(d,actor string,p map[string]string)(out any, err error)
   case "accepted":st.Accepted++
   case "duplicate":st.Duplicates++
   case "pending":st.Pending++
-  case "conflict":st.Rejected++;st.Conflicts++
   default:st.Rejected++
   }
   s.stats[d]=st
@@ -247,61 +247,73 @@ func(s *Service) observe(d,actor string,p map[string]string)(out any, err error)
  }
  var b Anchor
  if kind!="date" {
+  // Ignore delayed edges from before the latest authoritative re-anchor.
+  if exists&&a.HourFloor&&(sec<a.At||(a.ResetAt>0&&sec<=a.ResetAt)){outcome="duplicate";return result("GMCP: przejscie sprzed rekalibracji; pominieto.",true)}
+  if exists&&a.PriorEdgeAt>0&&(sec<=a.PriorEdgeAt||(kind==a.PriorEdgeKind&&sec-a.PriorEdgeAt<=30)){
+   outcome="duplicate";return result("GMCP: duplikat uniewaznionego przejscia; oczekiwanie na kolejny GMCP.",true)
+  }
+  light:="night";if kind=="dawn"{light="day"};s.recordSky(d,light,sec,true)
   // GMCP is the correction signal. No intersection with the old interval:
   // a drifted clock must be allowed to move to the observed boundary.
   if exists&&a.EdgeAt>0 {
    if sec<=a.EdgeAt||(kind==a.EdgeKind&&sec-a.EdgeAt<=30){outcome="duplicate";return result("GMCP: przejscie juz zapisane.",true)}
    if sec-a.EdgeAt<2*hourSeconds||(kind==a.EdgeKind&&sec-a.EdgeAt<daySeconds-2*hourSeconds){return result("GMCP: zbyt szybka kolejna zmiana dnia/nocy; pominieto.",false)}
   }
-  if !exists||n-a.Checked>dateStaleAfter {
+  if !exists||n-a.Checked>dateStaleAfter||(a.Conflict>0&&a.Conflict>=a.Checked) {
    old:=s.pending[d];if old.At==0||sec-old.At>30||old.Kind!=kind{s.pending[d]=transition{sec,kind}}
    outcome="pending";return result("GMCP: zapisano przejscie. Wpisz czas w ciagu 2 minut RL, aby ustalic date.",false)
   }
-  phase,diagnostic:=edgePhase(d,kind,a.phase(sec,cycle),a.Radius,a.hasLock())
-  b=Anchor{Phase:phase,At:sec,Radius:2,Checked:n,DateChecked:a.DateChecked,EdgeAt:sec,EdgeKind:kind,Source:"gmcp",Diagnostic:diagnostic}
+  phase,diagnostic:=edgePhase(d,kind,a.phase(sec,cycle),a.hasLock())
+  b=Anchor{Phase:phase,At:sec,Radius:2,Checked:n,DateChecked:a.DateChecked,DateAt:a.DateAt,EdgeAt:sec,EdgeKind:kind,Source:"gmcp",Diagnostic:diagnostic}
   if err:=s.write(d,b);err!=nil{return nil,err}
   st.recordLock(b,a,exists,cycle)
-  delete(s.candidates,d);delete(s.pending,d)
+  delete(s.pending,d)
   msg:="GMCP: dokladna kotwica pelnej godziny zapisana."
   if diagnostic!=""{msg+=" "+diagnostic}
   return result(msg,true)
  }
  day,h,err:=parseDate(d,p["line"]);if err!=nil{return nil,err}
+ // A reordered response must not reverse a newer authoritative reading.
+ if exists&&a.DateAt>0&&sec<a.DateAt{outcome="duplicate";return result("Czas: starszy pomiar; pominieto.",true)}
+ reported:=int64(day-1)*daySeconds+int64(h)*hourSeconds
+ predicted:=int64(0)
+ if exists{predicted=a.phase(sec,cycle)}
+ mismatch:=exists&&predicted/hourSeconds!=reported/hourSeconds
+ legacyConflict:=exists&&a.Conflict>0&&a.Conflict>=a.Checked
+ // Pending edges can bootstrap a missing clock, but cannot repair a
+ // known disagreement. After a reset only a subsequent edge may lock.
  if edge,ok:=s.pending[d];ok {
-  if precise,ok:=pendingAnchor(d,edge,day,h,sec,n);ok {
-   if err:=s.write(d,precise);err!=nil{return nil,err}
-   st.recordLock(precise,a,exists,cycle)
-   delete(s.pending,d);delete(s.candidates,d)
-   return result("Czas + GMCP: dokladna kotwica zapisana.",true)
+  if !mismatch&&!legacyConflict {
+   if precise,ok:=pendingAnchor(d,edge,day,h,sec,n);ok {
+    if err:=s.write(d,precise);err!=nil{return nil,err}
+    st.recordLock(precise,a,exists,cycle)
+    delete(s.pending,d)
+    return result("Czas + GMCP: dokladna kotwica zapisana.",true)
+   }
   }
-  if sec-edge.At>hourSeconds{delete(s.pending,d)}
+  delete(s.pending,d)
  }
- // The actual minute is not known. Use the full hour interval around
- // the client observation timestamp, rather than adding HTTP round-trip delay.
- b=Anchor{Phase:mod(int64(day-1)*daySeconds+int64(h)*hourSeconds+59,cycle),At:sec,Radius:62,Checked:n,DateChecked:n,Source:"czas"}
- if !exists||n-a.Checked>dateStaleAfter {
+ if !exists||n-a.Checked>dateStaleAfter||mismatch||legacyConflict||(!a.hasLock()&&!a.HourFloor) {
+  // Start at the reported hour, never at its midpoint or the old hour.
+  // The actual minute is still unknown (up to one IG hour / 120 s RL).
+  b=Anchor{Phase:reported,At:sec,Radius:hourSeconds/2,Checked:n,DateChecked:n,DateAt:sec,Source:"czas",HourFloor:true}
+  if mismatch||legacyConflict{
+   b.ResetAt=sec
+   b.PriorEdgeAt=a.PriorEdgeAt;b.PriorEdgeKind=a.PriorEdgeKind
+   if a.EdgeAt>b.PriorEdgeAt{b.PriorEdgeAt=a.EdgeAt;b.PriorEdgeKind=a.EdgeKind}
+  }
   if err:=s.write(d,b);err!=nil{return nil,err}
-  delete(s.candidates,d);delete(s.pending,d)
-  return result("Nowa przyblizona kotwica daty zapisana. Oczekiwanie na GMCP.",true)
+  delete(s.pending,d)
+  if mismatch||legacyConflict {
+   st.Conflicts++;st.Recalibrations++
+   return result(fmt.Sprintf("Desynchronizacja: %s -> %s %02d:00 IG. LOCK anulowany; oczekiwanie na kolejny GMCP.",fmt.Sprintf("%s %02d:xx",dateLabel(d,int(predicted/daySeconds)+1),predicted%daySeconds/hourSeconds),dateLabel(d,day),h),true)
+  }
+  return result("Nowa kotwica z czas: pelna godzina, minuty przyblizone. Oczekiwanie na GMCP.",true)
  }
- // A matching approximate date validates the calendar without moving an
- // already precise edge anchor. In particular it must not reset the minutes.
- if a.hasLock()&&abs(delta(b.phase(n,cycle),a.phase(n,cycle),cycle))<=a.Radius+b.Radius {
-  a.Checked=n;a.DateChecked=n;a.Conflict=0
-  if err:=s.write(d,a);err!=nil{return nil,err}
-  delete(s.candidates,d);return result("Data potwierdzona; zachowano dokladna kotwice.",true)
- }
- if merged,ok:=intersect(a,b,n,cycle);ok {
-  if err:=s.write(d,merged);err!=nil{return nil,err}
-  delete(s.candidates,d);return result("Obserwacja zgodna z zegarem.",true)
- }
- // A contradictory DATE must be corroborated by a different account.
- c,ok:=s.candidates[d]
- if ok&&n-c.Checked<=600&&c.Actor!=actor {
-  if merged,ok:=intersect(c.Anchor,b,n,cycle);ok {if err:=s.write(d,merged);err!=nil{return nil,err};delete(s.candidates,d);return result("Rozbieznosc potwierdzona; nowa kotwica.",true)}
- }
- if !ok||n-c.Checked>600||c.Actor==actor{s.candidates[d]=candidate{b,actor}}
- a.Conflict=n;if err:=s.write(d,a);err!=nil{return nil,err}
- outcome="conflict"
- return result("Rozbieznosc: zachowano poprzednia kotwice, potrzebne niezalezne potwierdzenie.",false)
+ // Same date and full hour: preserve the existing minutes/phase, including LOCK.
+ a.Checked=n;a.DateChecked=n;a.DateAt=sec;a.Conflict=0
+ if a.HourFloor&&!a.hasLock(){a.Radius=max(1,min(a.Radius,(hourSeconds-predicted%hourSeconds+1)/2))}
+ if err:=s.write(d,a);err!=nil{return nil,err}
+ if a.hasLock(){return result("Data i godzina potwierdzone; zachowano dokladna kotwice.",true)}
+ return result("Data i godzina zgodne; zachowano minuty. Oczekiwanie na GMCP.",true)
 }

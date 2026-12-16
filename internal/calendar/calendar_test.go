@@ -3,6 +3,7 @@ import("context";"fmt";"net/http";"net/http/httptest";"path/filepath";"strings";
 func TestCalendarsAndParser(t *testing.T){
  if yearSeconds("ishtar")!=360*daySeconds||yearSeconds("imperium")!=400*daySeconds{t.Fatal("year length")}
  for _,x:=range []struct{d,line string;day,hour int}{
+ {"ishtar","Jest w przyblizeniu siodma poznym wieczorem, po zachodzie slonca, trzydziesty dzien pory Velen (wczesna jesien) wedlug rachuby czasu Starszego Ludu.",345,19},
  {"ishtar","Jest w przyblizeniu piata rano, dwudziesty drugi dzien pory Blathe wedlug rachuby czasu Starszego Ludu.",202,5},
  {"ishtar","Jest w przyblizeniu osma wieczorem, dzien Belleteyn wedlug rachuby czasu Starszego Ludu.",180,20},
  {"imperium","Jest w przyblizeniu polnoc, dzien Hexenstag wedlug Kalendarza Imperialnego.",1,0},
@@ -17,27 +18,24 @@ func TestObservationLockPersistenceConflictAndStale(t *testing.T){
  call:=func(actor,domain,kind,line string)(Result,error){
   v,e:=s.Execute(context.Background(),core.Request{Module:"calendar",Command:"observe",Actor:actor,Params:map[string]string{"domain":domain,"kind":kind,"line":line,"observed_at":fmt.Sprint(now.Unix())}});if e!=nil{return Result{},e};return v.(Result),nil
  }
- line:="Jest w przyblizeniu szosta rano, pierwszy dzien pory Saovine wedlug rachuby czasu Starszego Ludu."
+ line:="Jest w przyblizeniu piata rano, pierwszy dzien pory Saovine wedlug rachuby czasu Starszego Ludu."
  if _,e:=call("discord/a","ishtar","date",line);e==nil{t.Fatal("unauthorized observation")}
- result,e:=call("api/a","ishtar","date",line);if e!=nil||!result.Accepted||result.View.Status!="approximate"{t.Fatal(result,e)}
- now=now.Add(2*time.Second)
- result,e=call("api/b","ishtar","dawn","");if e!=nil||!result.Accepted||result.View.Status!="locked"{t.Fatal(result,e)}
+ result,e:=call("api/a","ishtar","date",line);if e!=nil||!result.Accepted||result.View.Status!="approximate"||result.View.Hour!="05:00"{t.Fatal(result,e)}
+ now=now.Add(60*time.Second)
+ result,e=call("api/b","ishtar","dawn","");if e!=nil||!result.Accepted||result.View.Status!="locked"||result.View.Hour!="06:00"{t.Fatal(result,e)}
  if s.Views()[1].Status!="waiting"{t.Fatal("domain clocks not independent")}
- // No client can replace a contradictory clock alone.
- now=now.Add(2*time.Second)
+ // A single valid hour from the game always re-anchors the clock.
+ now=now.Add(4*time.Second)
  wrong:="Jest w przyblizeniu piata rano, pierwszy dzien pory Blathe wedlug rachuby czasu Starszego Ludu."
- result,e=call("api/a","ishtar","date",wrong);if e!=nil||result.Accepted||result.View.Status!="conflict"{t.Fatal(result,e)}
- now=now.Add(3*time.Second)
- result,e=call("api/a","ishtar","date",wrong);if e!=nil||result.Accepted{t.Fatal("single user replaced anchor",result,e)}
- now=now.Add(3*time.Second)
- result,e=call("api/b","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="approximate"{t.Fatal("no corroboration",result,e)}
+ result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="approximate"||result.View.Hour!="05:00"||result.View.EdgeAt!=0||result.View.Stats.Recalibrations!=1{t.Fatal(result,e)}
+ now=now.Add(4*time.Second)
+ result,e=call("api/a","ishtar","date",wrong);if e!=nil||!result.Accepted||result.View.Status!="approximate"||result.View.Hour!="05:02"{t.Fatal("same hour must retain minutes",result,e)}
  s2,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)};s2.now=func()time.Time{return now}
  if s2.Views()[0].Date!=result.View.Date{t.Fatal("anchor not persistent")}
  now=now.Add(7*time.Hour);if s2.Views()[0].Status!="stale"{t.Fatal("stale anchor not marked")}
 }
 func TestCircularIntervalAndEventWindows(t *testing.T){
- cycle:=yearSeconds("ishtar");a:=Anchor{Phase:cycle-1,At:100,Radius:10,DateChecked:100};b:=Anchor{Phase:3,At:100,Radius:4,DateChecked:100}
- c,ok:=intersect(a,b,100,cycle);if !ok||c.Phase!=3||c.Radius!=4{t.Fatal(c,ok)}
+ cycle:=yearSeconds("ishtar");a:=Anchor{Phase:cycle-1,At:100,Radius:10,DateChecked:100};if a.phase(104,cycle)!=3||delta(3,cycle-1,cycle)!=4{t.Fatal("year wrap")}
  s,_:=Open(filepath.Join(t.TempDir(),"empty.json"),time.UTC)
  phase:=int64(179)*daySeconds+19*hourSeconds // Belleteyn starts at dusk of 180th day.
  es:=s.events("ishtar",phase,1800000000)
@@ -67,7 +65,7 @@ func TestGMCPReanchorsAtObservationNotHTTPArrival(t *testing.T) {
  line:="Jest w przyblizeniu piata rano, pierwszy dzien pory Saovine wedlug rachuby czasu Starszego Ludu."
  call("api/a","date",line,now.Unix())
  a:=s.clocks["ishtar"];a.Radius=3;s.clocks["ishtar"]=a
- now=now.Add(4*time.Second);observed:=now.Unix()-3
+ now=now.Add(64*time.Second);observed:=now.Unix()-3
  r:=call("api/a","dawn","",observed)
  if !r.Accepted||r.View.Status!="locked"||r.View.Phase!=6*hourSeconds+3||r.View.EdgeAt!=observed||r.View.NowMS!=now.UnixMilli(){t.Fatal(r)}
  before:=s.clocks["ishtar"]
@@ -148,4 +146,47 @@ func TestSolarNextSeasonAndYear(t *testing.T) {
  if v.Dawn.Date!="Hexenstag"||v.Dawn.Hour!="08:00"||v.Dusk.At!=now+17*hourSeconds+1{t.Fatal(v)}
  v=s.solar("ishtar",6*hourSeconds,now)
  if !v.Daylight||v.Dawn.Date!="2 Saovine"||v.Dusk.Date!="1 Saovine"||v.Dusk.At!=now+11*hourSeconds{t.Fatal(v)}
+}
+
+func TestVelenHourMismatchRecalibration(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"calendar.json");s,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)}
+ now:=time.Unix(1800000000,0);s.now=func()time.Time{return now}
+ call:=func(kind,line,light string,observed int64)Result{
+  t.Helper();r,e:=s.Execute(context.Background(),core.Request{Module:"calendar",Command:"observe",Actor:"api/one",Params:map[string]string{"domain":"ishtar","kind":kind,"line":line,"daylight":light,"observed_at":fmt.Sprint(observed)}})
+  if e!=nil{t.Fatal(e)};return r.(Result)
+ }
+ // Reproduce user's actual case: old table says 18:00; true GMCP changes at 19.
+ day:=int64(344)*daySeconds
+ a:=Anchor{Phase:day+18*hourSeconds+20,At:now.Unix(),Radius:6,Checked:now.Unix(),DateChecked:now.Unix(),Source:"czas"}
+ if e:=s.write("ishtar",a);e!=nil{t.Fatal(e)}
+ r:=call("dusk","","",now.Unix())
+ if r.View.Hour!="19:00"||r.View.Status!="locked"||r.View.Daylight!="night"||!strings.Contains(r.View.Note,"tabeli"){t.Fatal("table overridden actual hour",r)}
+ // Simulate an existing faulty v0.10.2 lock at 18:00.
+ a=s.clocks["ishtar"];a.Phase=day+18*hourSeconds;s.clocks["ishtar"]=a
+ now=now.Add(10*time.Second)
+ line:="Jest w przyblizeniu siodma poznym wieczorem, po zachodzie slonca, trzydziesty dzien pory Velen (wczesna jesien) wedlug rachuby czasu Starszego Ludu."
+ r=call("date",line,"",now.Unix())
+ if !r.Accepted||r.View.Status!="approximate"||r.View.Hour!="19:00"||r.View.EdgeAt!=0||r.View.Uncertainty!=120||r.View.Stats.Recalibrations!=1{t.Fatal(r)}
+ resetAt:=now.Unix()
+ if restored,e:=Open(path,time.UTC);e!=nil||restored.view("ishtar",resetAt).Uncertainty!=120{t.Fatal("approximate anchor persistence",e)}
+ now=now.Add(4*time.Second)
+ r=call("dusk","","",resetAt-1)
+ if r.View.Status!="approximate"||r.View.EdgeAt!=0{t.Fatal("delayed old edge relocked",r)}
+ now=now.Add(time.Second)
+ r=call("dusk","","",now.Unix())
+ if r.View.Status!="approximate"||r.View.EdgeAt!=0{t.Fatal("late duplicate edge relocked",r)}
+ r=call("daylight","","night",now.Unix())
+ if r.View.Status!="approximate"||r.View.DaylightSource!="gmcp"||r.View.Stats.Recalibrations!=1{t.Fatal("snapshot must not lock",r)}
+ r=call("date",line,"",now.Unix())
+ if r.View.Hour!="19:02"||r.View.Status!="approximate"{t.Fatal("same hour moved minutes",r)}
+ // Independent sky observation survives table mismatch; then expires.
+ now=now.Add(181*time.Second)
+ if s.Views()[0].DaylightSource!="forecast"{t.Fatal("stale sky treated as live")}
+ // Next real dawn: approximation 06:40 -> 07:00.
+ now=time.Unix(resetAt+11*hourSeconds+80,0)
+ r=call("dawn","","",now.Unix())
+ if r.View.Status!="locked"||r.View.Date!="31 Velen"||r.View.Hour!="07:00"||r.View.Daylight!="day"{t.Fatal(r)}
+ // New approximation format can be opened after restart.
+ s2,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)};s2.now=func()time.Time{return now}
+ if s2.Views()[0].Status!="locked"||s2.Views()[0].Stats.Recalibrations!=1{t.Fatal(s2.Views()[0])}
 }

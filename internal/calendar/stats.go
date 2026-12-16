@@ -19,6 +19,7 @@ type SyncStats struct {
  Pending int64 `json:"pending"`
  Rejected int64 `json:"rejected"`
  Conflicts int64 `json:"conflicts"`
+ Recalibrations int64 `json:"recalibrations"`
  DawnLocks int64 `json:"dawn_locks"`
  DuskLocks int64 `json:"dusk_locks"`
  LastLock int64 `json:"last_lock_at"`

@@ -1,4 +1,5 @@
 local sent,requests,out,handlers,triggers,timers={},{},{},{},{},{}
+local skyRequests={}
 local serial,epoch=0,1700000000
 local function handle(t,v) serial=serial+1;t[serial]=v;return serial end
 local widgetText,widgetExists,widgetPos
@@ -22,6 +23,7 @@ function killTrigger(i)triggers[i]=nil end
 function tempTimer(_,f)return handle(timers,f)end
 function killTimer(i)timers[i]=nil end
 ArkadiaBot={safeMessage=function(s)return tostring(s or "") end,request=function(m,c,p,callback)
+  if p.kind=="daylight" then skyRequests[#skyRequests+1]={m,c,p,callback};return end
   requests[#requests+1]={m,c,p,callback}
 end}
 gmcp={room={info={num=42,map={domain="Ishtar"}},time={daylight=false}}}
@@ -32,13 +34,14 @@ local function fire(event)
 end
 K.start()
 assert(#sent==0 and #requests==1 and requests[1][3].domain=="ishtar")
-assert(widgetExists and widgetText:find("BRAK SYNC",1,true))
+assert(widgetExists and widgetText:find("BRAK SYNC",1,true) and widgetText:find("NOC",1,true))
+assert(#skyRequests==1 and skyRequests[1][3].daylight=="night")
 assert(widgetPos[1]==672 and widgetPos[2]==8)
 -- Server clock sample corrects a deliberately offset local clock.
 requests[1][4]({domain="ishtar",status="waiting",server_now_ms=1700000010000})
 fire("gmcp.room.time")
 assert(#requests==1,"first GMCP snapshot is not a transition")
-gmcp.room.info.num=43;fire("gmcp.room.info")
+gmcp.room.info.num=43;gmcp.room.info.map=nil;fire("gmcp.room.info")
 gmcp.room.time.daylight=true;fire("gmcp.room.time")
 assert(#requests==2 and requests[2][3].kind=="dawn" and requests[2][3].observed_at=="1700000010","move must not discard baseline; use corrected timestamp")
 local function ack(i,d,message)
@@ -61,11 +64,13 @@ gmcp.room.info.num=44;gmcp.room.time.daylight=false;fire("gmcp.objects.data")
 assert(#requests==3 and requests[3][3].kind=="dusk","objects.data can deliver the changed flag")
 ack(3,"ishtar","GMCP LOCK AGAIN")
 assert(table.concat(out):find("GMCP LOCK AGAIN",1,true),"must acknowledge transition even while already locked")
-gmcp.room.info.map.domain="Imperium";fire("gmcp.room.info")
+gmcp.room.info.map={domain="Imperium"};fire("gmcp.room.info")
 gmcp.room.time.daylight=true;fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==4 and requests[4][3].domain=="imperium","cross-domain baseline is not sunrise")
+assert(#skyRequests==2 and skyRequests[2][3].daylight=="day")
 K.onDate("Jest w przyblizeniu piata rano, trzeci dzien miesiaca Sigmarzeit wedlug Kalendarza Imperialnego.")
 assert(#requests==5 and requests[5][3].kind=="date")
+gmcp.room.info.map=nil;fire("gmcp.room.info")
 K.command("list","")
 assert(#requests==6 and requests[6][3].domain=="imperium" and #sent==0)
 requests[6][4]({domain="imperium",status="locked",date="3 Sigmarzeit",hour="05:10",uncertainty_seconds=5,server_now=1700000000,checked_at=1700000000,events={{name="Sigmarfest",date="18 Sigmarzeit",["local"]="16.12 01:23",remaining="11h 00m"}}})
@@ -75,6 +80,7 @@ local old=K.generation;K.stop()
 assert(not widgetExists and not K.enabled and next(handlers)==nil and next(triggers)==nil and next(timers)==nil and K.generation>old)
 K.onDate("Jest w przyblizeniu piata rano, trzeci dzien miesiaca Sigmarzeit wedlug Kalendarza Imperialnego.")
 assert(#requests==6)
+gmcp.room.info.map={domain="Imperium"}
 K.configureClock(false,20,40);K.start();assert(not widgetExists)
 K.configureClock(true,-1,-1);assert(widgetExists and widgetPos[1]==672)
 K.stop();assert(not widgetExists and next(timers)==nil)

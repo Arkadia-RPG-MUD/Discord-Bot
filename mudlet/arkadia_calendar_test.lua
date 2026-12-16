@@ -50,6 +50,7 @@ local function ack(i,d,message)
  phase_seconds=720,year_seconds=360*2880,periods={{name="Saovine",days=360,dawn=6,dusk=17}}}})
 end
 ack(2,"ishtar","GMCP LOCK")
+assert(not table.concat(out):find("GMCP LOCK",1,true),"routine edge should be quiet")
 assert(widgetText:find("LOCK",1,true) and widgetText:find("06:00",1,true))
 assert(not table.concat(out):find("+/-",1,true))
 local n=#requests
@@ -75,8 +76,10 @@ fire("gmcp.room.info");fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==2,"repeated events must not resend transition")
 gmcp.room.info.num=44;gmcp.room.time.daylight=false;fire("gmcp.objects.data")
 assert(#requests==3 and requests[3][3].kind=="dusk","objects.data can deliver the changed flag")
+ArkadiaBot.trace=function(scope,msg) out[#out+1]="[DEBUG]["..scope.."] "..msg end
 ack(3,"ishtar","GMCP LOCK AGAIN")
-assert(table.concat(out):find("GMCP LOCK AGAIN",1,true),"must acknowledge transition even while already locked")
+ArkadiaBot.trace=nil
+assert(table.concat(out):find("GMCP LOCK AGAIN",1,true),"debug should show routine confirmations")
 gmcp.room.info.map={domain="Imperium"};fire("gmcp.room.info")
 gmcp.room.time.daylight=true;fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==4 and requests[4][3].domain=="imperium","cross-domain baseline is not sunrise")

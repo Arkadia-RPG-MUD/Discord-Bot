@@ -55,12 +55,14 @@ if arg[4] then local f=assert(io.open(arg[4],'rb'));package=f:read('*a');f:close
 local sum=u.sha256(package)..'  ArkadiaBot.mpackage\n'
 if arg[2] and arg[2]~='' then assert(u.sha256(package)==arg[2]) end
 assert(#downloads==0);fire('sysLoadEvent',false);assert(#downloads==0)
+local quiet=#output
 fire('sysLoadEvent',true);assert(#downloads==1);fire('sysLoadEvent',true);assert(#downloads==1)
 reply('0.9.0\n','latest/download/VERSION');assert(removed==0 and u.latest=='0.9.0' and u.checkedAt and u.lastResult)
+assert(#output==quiet,'no new version on startup must be quiet')
 fire('sysConnectionEvent');fire('sysLoadEvent',false);fire('sysLoadEvent',true);assert(#downloads==1)
 u.command('status');u.command('help');assert(#downloads==1)
 u.command('check');reply('0.10.0\n','latest/download/VERSION');assert(#downloads==2 and removed==0)
-u.command('now');reply('0.8.9\n','latest/download/VERSION');assert(removed==0)
+u.command('now');reply('0.8.9\n','latest/download/VERSION');assert(removed==0 and output[#output]:find('Brak nowszej wersji',1,true))
 u.command('now');assert(u.latest==nil and u.checkedAt==nil);reply('bad\n','latest/download/VERSION');assert(removed==0 and u.latest==nil and u.lastResult:find('Nieprawidlowa',1,true))
 u.command('now');local d=downloads[#downloads];fire('sysDownloadError','404','other');assert(#downloads==5);fire('sysDownloadError','404',d.path);assert(removed==0)
 local function prepare(bad)

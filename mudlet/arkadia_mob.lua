@@ -6,6 +6,7 @@ local pl={ ["ą"]="a",["ć"]="c",["ę"]="e",["ł"]="l",["ń"]="n",["ó"]="o",["�
 local lowerPL={ ["Ą"]="ą",["Ć"]="ć",["Ę"]="ę",["Ł"]="ł",["Ń"]="ń",["Ó"]="ó",["Ś"]="ś",["Ź"]="ź",["Ż"]="ż" }
 local function ascii(s) s=tostring(s or ""):gsub("[\194-\244][\128-\191]*",function(c)return pl[c] or "?" end);return (s:gsub("[^\032-\126\n\t]","?")) end
 local function text(s) return (ascii(s):gsub("[%c]"," "):gsub("|","/")) end
+local function trace(s) if ArkadiaBot and ArkadiaBot.trace then ArkadiaBot.trace("MOB",s) end end
 local function say(s) echo("\n[MOB] "..ascii(s).."\n") end
 local function norm(s) s=tostring(s or ""):lower():gsub("%s+"," "):match("^%s*(.-)%s*$"); for a,b in pairs(lowerPL) do s=s:gsub(a,b) end;return s end
 local function key(kind,room) return norm(kind)..":"..tostring(room) end
@@ -74,7 +75,8 @@ local function schedule() if M.scanTimer then killTimer(M.scanTimer) end;M.scanT
 local function finishSync()
  local s=M.sync;M.sync=nil;if M.revision~=s.revision then M.queue={} end;M.rules=s.rules;M.locations=s.locations;M.revision=s.revision
  if M.current and not M.awaiting then touch(M.current,M.arrived) end
- if s.verbose then say("Synchronizacja zakonczona: "..#M.locations.." lokacji, "..#M.rules.." regul.") end
+ local summary="Synchronizacja zakonczona: "..#M.locations.." lokacji, "..#M.rules.." regul."
+ if s.verbose or s.startup then say(summary) else trace(summary) end
  highlight();flush();if M.showAfter then local q=M.showAfter;M.showAfter=nil;M.show(q) end;schedule()
 end
 local function pageRequest(section,offset)
@@ -83,10 +85,10 @@ local function pageRequest(section,offset)
  local ok,ret,err=pcall(getHTTP,s.url,auth());local failure=requestError(ok,ret,err);if failure then M.sync=nil;M.revision=nil;M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure);return end
  M.syncTimeout=tempTimer(20,function() M.sync=nil;M.revision=nil;M.syncTimeout=nil;M.rules={};M.locations={};clearHighlights();say("Limit czasu pobrania katalogu.") end)
 end
-refresh=function(verbose)
+refresh=function(verbose,startup)
  if not M.enabled then return end
  if M.sync then if verbose then M.sync.verbose=true;say("Synchronizacja juz trwa.") end;return end
- M.sync={rules={},locations={},verbose=verbose==true};if verbose then say("Synchronizacja katalogu...") end;pageRequest("rules",0)
+ M.sync={rules={},locations={},verbose=verbose==true,startup=startup};if verbose then say("Synchronizacja katalogu...") elseif startup then trace("Start trackera i pobieranie katalogu") end;pageRequest("rules",0)
 end
 local function periodic() M.refreshTimer=nil;if M.enabled then refresh();M.refreshTimer=tempTimer(60,periodic) end end
 local function stop(silent)
@@ -101,7 +103,7 @@ function M.start(fresh)
  if M.token=="CHANGE_ME" and ArkadiaBot then M.token=ArkadiaBot.token end
  if not M.url:match("^https://[^%s]+/api/v1/mob$") or type(M.token)~="string" or #M.token~=64 then say("Ustaw HTTPS i osobisty token API.");return end
  if not connected() then say("Najpierw polacz sie z gra.");return end
- M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=not fresh;M.present={};say("Tracker wlaczony.");refresh(true);M.refreshTimer=tempTimer(60,periodic)
+ M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=not fresh;M.present={};refresh(false,true);M.refreshTimer=tempTimer(60,periodic)
 end
 function M.show(filter)
  if not M.revision then say("Brak aktualnego katalogu. Uzyj /bot mob on.");return end
@@ -125,14 +127,14 @@ local function event(name,fn) M.handlers[#M.handlers+1]=registerAnonymousEventHa
 event("amapNewLocation",function(_,id) if not M.enabled then return end;M.current=tonumber(id) or room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};if M.scanTimer then killTimer(M.scanTimer);M.scanTimer=nil end;if M.current then touch(M.current) end end)
 event("gmcp.objects.nums",function() if M.enabled then M.current=room();M.awaiting=false;schedule() end end)
 event("gmcp_parsing_finished",function() if M.enabled and not M.awaiting then schedule() end end)
-event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure or "Nieprawidlowa odpowiedz API (oczekiwano JSON katalogu). Sprawdz serwer.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
+event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure or "Nieprawidlowa odpowiedz API (oczekiwano JSON katalogu). Sprawdz serwer.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose,s.startup);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
 event("sysGetHttpError",function(_,message,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",httpError(message)) end end)
 event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.added)~="number" then
  reportError("Zapis obserwacji",failure or "Nieprawidlowa odpowiedz API.");M.present={};M.queue={};M.revision=nil
  if failure and d.code=="refresh_configuration" then refresh() end
  return
  end
- if ok and type(d)=="table" and d.added~=nil then if type(d.added)=="number" and d.added>0 then
+ if ok and type(d)=="table" and d.added~=nil then trace("Zapis obserwacji | dodano: "..d.added);if type(d.added)=="number" and d.added>0 then
  if type(d.added_locations)=="table" and #d.added_locations>0 then
   for _,l in ipairs(d.added_locations) do say("Dodano moba: "..text(l.kind).." | ID: "..tostring(l.room_id).." | "..text(l.region)) end
  else say("Dodano lokacje mobow: "..d.added.." | ID: "..p.report.room_id) end

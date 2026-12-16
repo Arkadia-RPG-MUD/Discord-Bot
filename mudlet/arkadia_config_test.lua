@@ -26,11 +26,11 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
+ if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
- for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
  for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
  return d
 end}
@@ -71,6 +71,13 @@ local function deliver(name,...)
  local ids={};for id,e in pairs(events) do if e[1]==name and type(e[2])=="function" then ids[#ids+1]=id end end
  table.sort(ids);for _,id in ipairs(ids) do if events[id] then events[id][2](name,...) end end
 end
+local beforeDebug=#posts
+runAlias(B.configAlias,"/bot debug")
+assert(not B.debugEnabled and output[#output]:find("Debug: OFF",1,true))
+runAlias(B.configAlias,"/bot debug on")
+assert(B.debugEnabled and #posts==beforeDebug)
+runAlias(B.configAlias,"/bot debug off")
+assert(not B.debugEnabled and #posts==beforeDebug)
 local beforeTypo=#posts
 runAlias(B.configAlias,"/bot updat")
 assert(#posts==beforeTypo and output[#output]:find("Czy chodzilo o /bot update?",1,true))
@@ -198,3 +205,25 @@ local body=posts[#posts].data
 assert(body.module=="calendar" and body.command=="list" and body.params.domain=="all")
 assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled)
 print("GMCP-only startup without mapper: one access check and one calendar fetch PASS")
+
+local countBefore=#posts
+runAlias(B.configAlias,"/bot debug on")
+assert(B.debugEnabled and #posts==countBefore and ArkadiaCalendar.enabled)
+runAlias(B.configAlias,"/bot debug off extra")
+assert(B.debugEnabled)
+runAlias(B.configAlias,"/bot debug status")
+assert(output[#output]:find("Debug: ON",1,true))
+B.trace("TEST","Bearer secret-value "..token)
+assert(output[#output]:find("[UKRYTO]",1,true) and not output[#output]:find("secret-value",1,true))
+local apiURL=B.request("timer","list",{private="private-param"},function()end)
+B.onDone("sysPostHttpDone",apiURL,{private="private-body"})
+local msg=output[#output]
+assert(msg:find("[DEBUG][API]",1,true) and msg:find("timer list",1,true) and msg:find(" ms",1,true))
+assert(not msg:find("private",1,true) and not msg:find("https://",1,true))
+gmcp=nil;loadPackage()
+assert(B.debugEnabled and not table.concat(output):find(token,1,true))
+runAlias(B.configAlias,"/bot debug off")
+local quiet=#output;B.trace("TEST","hidden")
+assert(#output==quiet and not B.debugEnabled)
+loadPackage();assert(not B.debugEnabled)
+print("Local debug toggle, reload, secret redaction, API metadata and quiet mode PASS")

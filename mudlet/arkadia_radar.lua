@@ -19,6 +19,9 @@ local function post(active,room)
   local url=R.url.."?seq="..string.format("%.0f",R.seq)
   local body=string.format('{"active":%s,"room_id":%.0f,"seq":%.0f}',tostring(active),room or 0,R.seq)
   local ok,ret,err=pcall(postHTTP,body,url,{["Content-Type"]="application/json",["Authorization"]="Bearer "..R.token,["X-Arkadia-Errors"]="json-v1"})
+  if ArkadiaBot and ArkadiaBot.trace then
+    ArkadiaBot.trace("RADAR",not active and "Koniec udostepniania" or (room==R.lastRoom and "Podtrzymanie pozycji" or "Wysylanie zmiany lokacji"))
+  end
   R.lastSent=now
   if not ok or ret==false or (ret==nil and err~=nil) then failed(httpError(ok and err or ret));return false end
   return true

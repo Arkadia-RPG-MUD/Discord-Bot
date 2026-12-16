@@ -5,6 +5,7 @@ ArkadiaCalendar={enabled=false,generation=0,handlers={},lastErrorAt=0,models={},
 local K=ArkadiaCalendar
 local B=ArkadiaBot
 local label={waiting="BRAK SYNC",approximate="PRZYBLIZONY",locked="LOCK",holdover="HOLDOVER",desync="DESYNC",conflict="ROZBIEZNOSC",stale="NIEAKTUALNY"}
+local function trace(s) if B.trace then B.trace("KAL",s) end end
 local function say(s) echo("\n[KAL] "..B.safeMessage(s).."\n") end
 local function rawDomain()
   local info=gmcp and gmcp.room and gmcp.room.info
@@ -312,13 +313,17 @@ function K.fetch(d,manual,rows,stats)
     if g~=K.generation then return end
     if err then reportError(err,status,manual);return end
     local function received(x)
+      if type(x)~="table" or type(x.domain)~="string" or type(x.status)~="string" then
+        reportError("Nieprawidlowy format kalendarza.",nil,manual);return
+      end
       remember(x,sentAt)
       if manual then show(x,rows,stats);return end
+      trace(x.domain.." | "..statusLine(x).." | "..(x.daylight_source or "brak danych"))
       K.autoStates=K.autoStates or {}
-      if K.autoStates[x.domain]~=x.status and (x.status=="waiting" or x.status=="stale" or x.status=="conflict") then
+      if K.autoStates[x.domain]~=x.status and ((x.status=="waiting" and x.domain==domain()) or x.status=="stale" or x.status=="conflict" or x.status=="desync") then
         say(x.domain..": "..statusLine(x).." | "..(x.note or "Wpisz /kal sync."))
       end
-      if x.domain then K.autoStates[x.domain]=x.status end
+      if x.status~="waiting" or x.domain==domain() then K.autoStates[x.domain]=x.status end
     end
     if type(v)=="table" and v.domain then received(v)
     elseif type(v)=="table" and type(v[1])=="table" then
@@ -333,7 +338,7 @@ local function observation(d,kind,line)
   local snapshot=kind=="daylight"
   local sentAt=getEpoch()
   local observedAt=observationTime()
-  if not manual and not snapshot then say("GMCP: "..(kind=="dawn" and "jasno" or "ciemno").." ("..d..") - synchronizuje zegar.") end
+  if not manual and not snapshot then trace("GMCP: "..(kind=="dawn" and "jasno" or "ciemno").." ("..d..") - synchronizuje zegar.") end
   local params={domain=d,kind=kind,line=line or "",observed_at=tostring(observedAt)}
   if snapshot then params.daylight=K.daylight and "day" or "night" end
   B.request("calendar","observe",params,function(v,err,status)
@@ -341,9 +346,15 @@ local function observation(d,kind,line)
     if err then reportError(err,status,not snapshot);return end
     if type(v)~="table" or type(v.view)~="table" then reportError("Nieprawidlowa odpowiedz synchronizacji.",nil,manual);return end
     remember(v.view,sentAt)
-    if snapshot then return end
-    -- Every actual transition gets an acknowledgment, also on an existing LOCK.
-    say(B.safeMessage(v.message).." | "..statusLine(v.view))
+    if snapshot then trace(d.." | GMCP: "..params.daylight);return end
+    K.autoStates=K.autoStates or {}
+    K.autoStates[d]=v.view.status
+    local result=B.safeMessage(v.message).." | "..statusLine(v.view)
+    if manual or not v.accepted or v.view.status=="desync" or v.view.status=="conflict" then
+      say(result)
+    else
+      trace(result)
+    end
     if not v.accepted then K.lastErrorAt=getEpoch() end
     K.lastStatus=v.view.status
   end)
@@ -416,7 +427,7 @@ function K.start()
   sendSky(K.domain,true)
   ensureClock()
   K.schedulePoll()
-  say("Pasywna synchronizacja wlaczona. /kal - kalendarz, /kal sync - komenda czas.")
+  trace("Start | domena: "..(K.domain or "nieznana").." | zegar: "..(K.widgetCreated and "ON" or "OFF"))
 end
 function K.schedulePoll()
   if K.pollTimer then pcall(killTimer,K.pollTimer);K.pollTimer=nil end
@@ -439,7 +450,7 @@ function K.command(cmd,arg)
   if cmd=="sync" then
     if not connected() then say("Zaloguj sie do Arkadii i wpisz /kal sync.");return end
     if not K.enabled then say("Najpierw wlacz synchronizacje: /kal on.");return end
-    say("Wysylam komende czas na Twoje zadanie.")
+    trace("Wysylam komende czas.")
     send("czas") -- only explicit user action; no automatic game commands
     return
   end

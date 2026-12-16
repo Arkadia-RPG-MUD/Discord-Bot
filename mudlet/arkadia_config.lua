@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
+local C={debug=false,server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,13 +29,14 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
-    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
     for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do
       if type(d[k])=="number" and d[k]>=-1 and d[k]<=10000 and d[k]==math.floor(d[k]) then C[k]=d[k] end
     end
   end
 end
 local function apply()
+  B.debugEnabled=C.debug
   B.url=C.server~="" and C.server.."/api/v1/command" or ""
   B.token=C.token~="" and C.token or "CHANGE_ME"
   ArkadiaRadar.url=C.server~="" and C.server.."/api/v1/map/position" or ""
@@ -62,7 +63,7 @@ local function save(nextConfig)
   return true
 end
 -- Desired settings are separate from live state: disconnect/uninstall never changes them.
-local allowed, pending, timeout, readyRoom
+local allowed, pending, timeout, readyRoom, manualAccess
 local retryAt=0
 local accessState="nie sprawdzono"
 local function missingConfig()
@@ -104,9 +105,10 @@ local function failedAccess(reason,status)
 end
 local function checkAccess(manual)
   if C.server=="" or C.token=="" then if manual then missingConfig() end;return end
-  if pending then if manual then say("Test serwera i tokenu juz trwa.") end;return end
+  if pending then if manual then manualAccess=true;say("Test serwera i tokenu juz trwa.") end;return end
   if not manual and getEpoch()<retryAt then return end
   if manual then retryAt=0 end
+  manualAccess=manual==true
   B.startupSerial=(B.startupSerial or 0)+1
   pending=B.url.."?startup="..string.format("%.0f",getEpoch()*1000).."-"..B.startupSerial
   accessState="sprawdzanie"
@@ -136,10 +138,20 @@ local function preference(key,value)
 end
 local oldCommand=B.command
 -- Re-loading the package recreates B.command in arkadia_bot.lua, so this is not nested.
-local configHelp = "Konfiguracja:\n/bot config server URL\n/bot config token TOKEN\n/bot config status\n/bot config test - sprawdz serwer i token\n/bot config clear\n/bot config help\n/bot info version\n/bot update help"
+local debugHelp="/bot debug on|off|status - diagnostyka wszystkich modulow (zapis w profilu)"
+local configHelp = debugHelp.."\nKonfiguracja:\n/bot config server URL\n/bot config token TOKEN\n/bot config status\n/bot config test - sprawdz serwer i token\n/bot config clear\n/bot config help\n/bot info version\n/bot update help"
 function B.command(module,command,raw)
   module=(module or "help"):lower()
   command=(command or ""):lower()
+  if module=="debug" then
+    if (raw or ""):find("%S") then say(debugHelp);return end
+    if command=="on" or command=="off" then
+      if not preference("debug",command=="on") then return end
+      B.debugEnabled=C.debug
+    elseif command~="" and command~="status" then say(debugHelp);return end
+    say("Debug: "..(C.debug and "ON" or "OFF"))
+    return
+  end
   local known={help=true,config=true,info=true,update=true,map=true,mob=true,timer=true,calendar=true}
   if not known[module] then
     local hint=(module=="updat" or module=="udpate") and " Czy chodzilo o /bot update?" or " Uzyj /bot help."
@@ -245,7 +257,7 @@ function B.command(module,command,raw)
     local n=copyConfig();n.token=""
     if set(n) then say("Usunieto lokalny token.");missingConfig() end
   elseif command=="status" then
-    say("Serwer: "..(C.server~="" and C.server or "nieustawiony").." | Token: "..(C.token~="" and "ustawiony" or "brak").." | Test: "..accessState)
+    say("Serwer: "..(C.server~="" and C.server or "nieustawiony").." | Token: "..(C.token~="" and "ustawiony" or "brak").." | Debug: "..(C.debug and "ON" or "OFF").." | Test: "..accessState)
     if C.server=="" or C.token=="" then missingConfig() end
   elseif command=="test" then checkAccess(true)
   else say("Nieznana komenda konfiguracji. Uzyj /bot config help (server, token, status, test, clear).") end
@@ -300,7 +312,9 @@ event("sysPostHttpDone",function(_,url,body)
   if type(d.version)=="string" then accessState=accessState.." | Backend: "..B.safeMessage(d.version)
   else accessState=accessState.." | Wersja backendu: /bot info version" end
   if type(d.account)=="string" then accessState=accessState.." | Konto: "..B.safeMessage(d.account) end
-  say("Test serwera i tokenu: "..accessState.." | Dostep: "..(#names>0 and table.concat(names,", ") or "brak przydzielonych modulow"))
+  local result="Test serwera i tokenu: "..accessState.." | Dostep: "..(#names>0 and table.concat(names,", ") or "brak przydzielonych modulow")
+  if manualAccess or #names==0 then say(result)
+  else B.trace("BOT","Dostep OK | moduly: "..table.concat(names,", ")) end
   applyPreferences()
 end)
 event("sysPostHttpError",function(_,message,url)
@@ -330,7 +344,7 @@ B.configAlias=tempAlias("^/bot(?:\\s+(.*))?\\s*$",function()
   local module,rest=raw:match("^(%S+)%s*(.*)$")
   if not module or module=="help" then B.command("help","","");return end
   local command,args=rest:match("^(%S+)%s*(.*)$")
-  B.command(module,command or (module=="update" and "now" or module=="calendar" and "list" or "help"),args or "")
+  B.command(module,command or (module=="debug" and "status" or module=="update" and "now" or module=="calendar" and "list" or "help"),args or "")
 end)
 B.shortAliases.radar=tempAlias("^/radar(?:\\s+(.*))?$",function()
   local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
@@ -351,7 +365,7 @@ end)
 B.packageHandler=registerAnonymousEventHandler("sysUninstallPackage",function(_,name)
   if name=="ArkadiaBot" or name=="ArkadiaBot.mpackage" then B.uninstall() end
 end)
-say("Arkadia Bot v"..B.version..". /bot help")
+say("Arkadia Bot v"..B.version..". /bot help"..(C.debug and " | Debug ON" or ""))
 missingConfig()
 
 -- Installing/reloading while already in the game: reuse the current mapper snapshot.

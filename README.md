@@ -1,6 +1,13 @@
-# Arkadia Bot — framework gildii v0.10.6
+# Arkadia Bot — framework gildii v0.10.7
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.7 — wspólna diagnostyka Mudleta
+
+- `/bot debug on` włącza, `/bot debug off` wyłącza, a `/bot debug` i `/bot debug status` pokazują stan. Domyślnie OFF. Opcja jest zapisana w profilu Mudleta, działa bez tokenu i nie restartuje modułów.
+- OFF zachowuje wyniki ręcznych poleceń, instrukcje konfiguracji, błędy, ostrzeżenia, zmiany wersji, komunikat o udostępnianiu pozycji, potwierdzenie pierwszej synchronizacji MOB i dodania nowych mobów. Rutynowe potwierdzenia GMCP, kontrola dostępu i brak nowej wersji przy starcie są ciche.
+- ON dodaje w konsoli wiersze `[DEBUG][moduł]`. Pokazuje uprawnienia, stan domen i źródło jasności, synchronizacje GMCP, cykliczne odświeżenia katalogu, wysyłkę pozycji i etapy aktualizacji. Dla wspólnego API podaje numer żądania, operację, wynik i czas oczekiwania. Nie wypisuje parametrów żądań, nagłówków ani pełnych odpowiedzi.
+- Oba tryby mają identyczne harmonogramy i uprawnienia. Diagnostyka nie tworzy własnego pliku logu. Jeśli w Mudlecie włączono logowanie konsoli, komunikaty mogą trafić do jej historii.
 
 ## v0.10.6 — zegar po zalogowaniu do Mudleta
 

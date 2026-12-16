@@ -6,6 +6,7 @@ local base='https://github.com/Arkadia-RPG-MUD/arkadia-bot-mudlet/releases/'
 local asset='ArkadiaBot.mpackage'
 local handlers, job={},nil
 local function say(s) echo('\n[UPDATE] '..s..'\n') end
+local function trace(s) if B.trace then B.trace("UPDATE",s) end end
 local function version(s)
   if type(s)~='string' then return end
   local a,b,c=s:match('^(%d+)%.(%d+)%.(%d+)$')
@@ -122,9 +123,10 @@ local function cleanup(j,keep)
   for _,p in ipairs(j.files) do if not keep or p~=j.backup then os.remove(p) end end
   if not keep then pcall(j.fs.rmdir,j.dir..'/old');pcall(j.fs.rmdir,j.dir..'/new');pcall(j.fs.rmdir,j.dir) end
 end
-local function finish(message)
+local function finish(message,quietAuto)
   local j=job;job=nil;if j then cleanup(j) end
-  U.lastResult=message;say(message)
+  U.lastResult=message
+  if quietAuto and j and j.auto then trace(message) else say(message) end
 end
 local function fetch(j,stage,path,url)
   j.stage=stage;j.path=path;j.files[#j.files+1]=path
@@ -173,18 +175,18 @@ local function done(_,path)
     local s=read(path,128);s=s and s:match('^%s*(.-)%s*$')
     if not version(s) then finish('Nieprawidlowa wersja w GitHub Release.');return end
     U.latest=s;U.checkedAt=os.date('%Y-%m-%d %H:%M:%S')
-    if not newer(s,j.current) then finish('Brak nowszej wersji (lokalna v'..j.current..', GitHub v'..s..').');return end
+    if not newer(s,j.current) then finish('Brak nowszej wersji (lokalna v'..j.current..', GitHub v'..s..').',true);return end
     j.target=s;say('Dostepna wersja v'..s..' (lokalna v'..j.current..').')
     if not j.apply then finish('Aby zainstalowac: /bot update now');return end
     if sha256('abc')~='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' then finish('Blad autotestu SHA-256. Pakiet bez zmian.');return end
-    say('SHA-256: '..hashBackendName)
+    trace('SHA-256: '..hashBackendName)
     fetch(j,'sum',j.dir..'/new/SHA256SUMS',tagged(s,'SHA256SUMS'))
   elseif j.stage=='sum' then
     j.hash=digest(path);if not j.hash then finish('Nieprawidlowa suma SHA-256. Pakiet bez zmian.');return end
     fetch(j,'package',j.package,tagged(j.target,asset))
   elseif j.stage=='package' then
     if not verified(path,j.hash) then finish('Weryfikacja SHA-256 nieudana. Pakiet bez zmian.');return end
-    say('SHA-256 OK. Pobieranie kopii poprzedniej wersji.')
+    trace('SHA-256 OK. Pobieranie kopii poprzedniej wersji.')
     fetch(j,'oldsum',j.dir..'/old/SHA256SUMS',tagged(j.current,'SHA256SUMS'))
   elseif j.stage=='oldsum' then
     j.oldhash=digest(path);if not j.oldhash then finish('Brak poprawnej sumy kopii. Pakiet bez zmian.');return end
@@ -194,7 +196,7 @@ local function done(_,path)
     replace(j)
   end
 end
-function U.check(apply)
+function U.check(apply,auto)
   if job then say('Sprawdzanie aktualizacji juz trwa.');return end
   if not version(B.version) then say('Nieprawidlowa wersja lokalna.');return end
   if type(downloadFile)~='function' or type(getPackages)~='function' or type(installPackage)~='function' or type(uninstallPackage)~='function' then say('Wymagany aktualny Mudlet (4.20+).');return end
@@ -208,9 +210,9 @@ function U.check(apply)
   end
   if not dir then say('Nie mozna utworzyc katalogu aktualizacji.');return end
   if not fs.mkdir(dir..'/new') or not fs.mkdir(dir..'/old') then pcall(fs.rmdir,dir..'/new');pcall(fs.rmdir,dir..'/old');pcall(fs.rmdir,dir);say('Blad katalogu aktualizacji.');return end
-  job={dir=dir,fs=fs,files={},apply=apply,current=B.version,package=dir..'/new/'..asset,backup=dir..'/old/'..asset}
+  job={auto=auto,dir=dir,fs=fs,files={},apply=apply,current=B.version,package=dir..'/new/'..asset,backup=dir..'/old/'..asset}
   U.latest=nil;U.checkedAt=nil;U.lastResult=nil
-  say('Sprawdzanie aktualizacji na GitHubie...')
+  if auto then trace('Sprawdzanie aktualizacji na GitHubie...') else say('Sprawdzanie aktualizacji na GitHubie...') end
   fetch(job,'version',dir..'/VERSION',base..'latest/download/VERSION')
 end
 function U.command(cmd)
@@ -232,7 +234,7 @@ event('sysDownloadError',function(_,message,path)
 end)
 event('sysLoadEvent',function(_,fresh)
   if fresh==false or B.updateChecked then return end
-  B.updateChecked=true;if U.auto~=false then U.check(true) end
+  B.updateChecked=true;if U.auto~=false then U.check(true,true) end
 end)
 function U.stop()
   if job then local j=job;job=nil;cleanup(j) end

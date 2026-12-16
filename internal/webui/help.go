@@ -10,6 +10,10 @@ func mudletHelp(target string, can func(string) bool) (string, bool) {
 /kal - swieta biezacej domeny
 /kal ishtar|imperium - inna domena
 /kal status - stan synchronizacji
+/kal stats [ishtar|imperium|all] - statystyki synchronizacji
+/kal zegar on|off|status - zegar Mudleta
+/kal zegar pozycja X Y - polozenie w pikselach
+/kal zegar reset - automatyczne polozenie
 /kal sync - wysyla komende czas na wyrazne zadanie
 /kal on|off - pasywna synchronizacja
 /bot calendar help`},

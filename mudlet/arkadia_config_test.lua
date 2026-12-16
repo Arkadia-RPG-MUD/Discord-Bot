@@ -12,6 +12,8 @@ function getEpoch() return 1700000000 end
 function getPlayerRoom() return 42 end
 function tempTimer(_,fn) nextID=nextID+1;timers[nextID]=fn;return nextID end
 function killTimer(id) timers[id]=nil end
+function tempRegexTrigger(regex,fn) nextID=nextID+1;return nextID end
+function killTrigger(id) end
 function updateMap() end
 function getRoomArea() return 1 end
 function getRoomAreaName() return "Brokilon" end
@@ -24,11 +26,12 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled)) end;return d
+ if d.server~=nil then return string.format('{"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
- for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
  return d
 end}
 local function loadPackage()
@@ -159,3 +162,24 @@ B.command('update','off');assert(B.updater.auto==false)
 loadPackage();assert(B.updater.auto==false)
 B.command('update','on');loadPackage();assert(B.updater.auto==true)
 print('Updater auto preference persists PASS')
+
+-- Clock settings are saved per profile, independently of synchronization.
+gmcp={room={info={map={domain="Ishtar"}},time={daylight=true}},objects={nums={}}}
+fire("sysConnectionEvent");fire("gmcp.objects.nums")
+fire("sysPostHttpDone",posts[#posts].url,{modules={"calendar"}})
+assert(ArkadiaCalendar.enabled and ArkadiaCalendar.clockWanted)
+runAlias(B.shortAliases.calendar,"/kal zegar off")
+assert(not ArkadiaCalendar.clockWanted and ArkadiaCalendar.enabled)
+runAlias(B.shortAliases.calendar,"/kal zegar pozycja 24 72")
+assert(ArkadiaCalendar.clockX==24 and ArkadiaCalendar.clockY==72)
+gmcp=nil;loadPackage()
+assert(not ArkadiaCalendar.clockWanted and ArkadiaCalendar.clockX==24 and ArkadiaCalendar.clockY==72)
+gmcp={room={info={map={domain="Ishtar"}},time={daylight=true}},objects={nums={}}}
+fire("sysConnectionEvent");fire("gmcp.objects.nums")
+fire("sysPostHttpDone",posts[#posts].url,{modules={"calendar"}})
+runAlias(B.shortAliases.calendar,"/kal zegar reset")
+runAlias(B.shortAliases.calendar,"/kal zegar on")
+assert(ArkadiaCalendar.clockWanted and ArkadiaCalendar.clockX==-1 and ArkadiaCalendar.clockY==-1)
+runAlias(B.shortAliases.calendar,"/kal off")
+assert(not ArkadiaCalendar.enabled and ArkadiaCalendar.clockWanted)
+print("Calendar clock: default ON, per-profile visibility/position, reload, reset and independent sync PASS")

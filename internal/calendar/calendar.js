@@ -30,9 +30,33 @@
     const hh = Math.floor((minute % 1440) / 60), mm = minute % 60;
     const stale = serverTime - v.checked_at > 6 * 3600 ||
       (!v.gmcp_at && serverTime - v.date_checked_at > 24 * 3600);
+    const expiredLock = v.status === "locked" && (!v.gmcp_at || serverTime-v.gmcp_at > 6*3600);
     return {serverTime, hour: pad(hh) + ":" + pad(mm), date,
-      status: stale ? "stale" : v.status};
+      status: stale ? "stale" : expiredLock ? "approximate" : v.status};
   }
+  function solarAt(model, now) {
+    const v=model.view;
+    if (!v.checked_at || !(v.year_seconds > 0) || !Array.isArray(v.periods)) return null;
+    const c=clock(model,now);
+    const phase=mod(model.phase+Math.max(0,now-model.at)/1000,v.year_seconds);
+    const dayIndex=Math.floor(phase/2880), dayPhase=phase%2880;
+    function period(index) {
+      let day=mod(index,v.year_seconds/2880)+1;
+      for(const p of v.periods) {
+        if(day<=p.days)return {p,date:p.days===1?p.name:day+" "+p.name};
+        day-=p.days;
+      }
+    }
+    const current=period(dayIndex);
+    if(!current || !Number.isFinite(current.p.dawn)||!Number.isFinite(current.p.dusk))return null;
+    function next(kind) {
+      let loc=current, hour=loc.p[kind], diff=hour*120-dayPhase;
+      if(diff<=0){loc=period(dayIndex+1);hour=loc.p[kind];diff=2880+hour*120-dayPhase;}
+      return {hour:pad(hour)+":00",date:loc.date,at:Math.round(c.serverTime+diff),left:Math.ceil(diff)};
+    }
+    return {daylight:dayPhase>=current.p.dawn*120&&dayPhase<current.p.dusk*120,dawn:next("dawn"),dusk:next("dusk")};
+  }
+  function solarRemaining(sec) {const n=Math.max(0,Math.ceil(sec));return pad(Math.floor(n/60))+"m "+pad(n%60)+"s";}
   function eventState(e, now) {
     const active = e.start <= now && now < e.end;
     if (active) return {active, text: "trwa"};
@@ -45,7 +69,7 @@
   // Testable without DOM or npm. In the browser, bootstrap the authenticated
   // page; the same functions are executed in the production UI.
   if (typeof module === "object" && module.exports) {
-    module.exports = {sample, clock, eventState};
+    module.exports = {sample, clock, eventState, solarAt, solarRemaining};
     return;
   }
   const main = document.querySelector("[data-calendar-zone]");
@@ -70,13 +94,27 @@
     card.model = sample(v, started, received);
     const el = card.el;
     put(el.querySelector("[data-sync]"), v.checked_at ?
-      "Ostatni pomiar: " + dateTime(v.checked_at) + " · ±" + v.uncertainty_seconds + " s RL" +
+      "Ostatni pomiar: " + dateTime(v.checked_at) +
+      (v.status === "approximate" && v.uncertainty_seconds > 0 ? " · ±" + v.uncertainty_seconds + " s RL" : "") +
       (v.sync_source === "gmcp" ? " · kotwica GMCP" : v.sync_source === "czas" ? " · kotwica czas" : "") :
       "Ostatni pomiar: brak");
     put(el.querySelector("[data-edge]"), v.gmcp_at ?
       "Ostatnie GMCP: " + (v.gmcp_kind === "dawn" ? "wschód" : "zachód") +
       " · " + dateTime(v.gmcp_at) : "");
     put(el.querySelector("[data-note]"), v.note || "");
+    const st=v.stats||{};
+    const num=k=>Number(st[k])||0;
+    put(el.querySelector("[data-stats-since]"),st.since ? "Od "+dateTime(st.since) : "Jeszcze nie zebrano pomiarów");
+    const stat=(key,text)=>put(el.querySelector('[data-stat="'+key+'"]'),String(text));
+    stat("observations",[num("observations"),num("dates"),num("gmcp")].join(" / "));
+    stat("accepted",[num("accepted"),num("duplicates")].join(" / "));
+    stat("rejected",[num("pending"),num("rejected")].join(" / "));
+    stat("conflicts",num("conflicts"));
+    stat("locks",[num("dawn_locks"),num("dusk_locks")].join(" / "));
+    stat("last-lock",st.last_lock_at?dateTime(st.last_lock_at):"—");
+    stat("corrections",num("corrections"));
+    stat("drift",num("corrections") ? (num("last_correction_seconds")>=0?"+":"")+num("last_correction_seconds")+
+      " / "+num("mean_abs_correction_seconds").toFixed(1)+" / "+num("max_abs_correction_seconds")+" s RL":"—");
     // Rows change only on synchronization, never on a clock tick.
     const tbody = el.querySelector("[data-events]");
     const events = v.events || [];
@@ -107,6 +145,14 @@
       const status = el.querySelector("[data-status]");
       put(status, labels[c.status] || c.status);
       status.className = "pill " + (c.status === "locked" ? "ok" : "warn");
+      const sun=solarAt(card.model,now);
+      put(el.querySelector("[data-daylight]"),sun?(sun.daylight?"Dzień":"Noc"):"");
+      for(const kind of ["dawn","dusk"]){
+        const cell=el.querySelector('[data-solar="'+kind+'"]'), e=sun&&sun[kind];
+        put(cell.querySelector("[data-solar-hour]"),e?e.hour+" IG":"--:--");
+        put(cell.querySelector("[data-solar-date]"),e?e.date+" · "+dateTime(e.at)+" RL":"Brak danych");
+        put(cell.querySelector("[data-solar-left]"),e?"za "+solarRemaining(e.left):"");
+      }
       for (const row of card.rows) {
         const state = eventState(row.event, c.serverTime);
         row.tr.classList.toggle("active", state.active);

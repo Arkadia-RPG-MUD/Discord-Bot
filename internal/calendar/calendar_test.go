@@ -50,7 +50,7 @@ func TestWebRendersCalendar(t *testing.T){
  m:=http.NewServeMux();s.Register(m)
  for _,path:=range []string{"/calendar","/calendar/status","/calendar/calendar.js"}{
   w:=httptest.NewRecorder();m.ServeHTTP(w,httptest.NewRequest("GET",path,nil))
-  if w.Code!=200{t.Fatal(path,w.Code,w.Body.String())};if path=="/calendar/calendar.js"{if !strings.Contains(w.Body.String(),"performance.now")||!strings.Contains(w.Header().Get("Content-Type"),"javascript"){t.Fatal("script route")}}else if !strings.Contains(strings.ToLower(w.Body.String()),"imperium"){t.Fatal(path,w.Body.String())}
+  if w.Code!=200{t.Fatal(path,w.Code,w.Body.String())};if path=="/calendar"&&(!strings.Contains(w.Body.String(),"Wschód słońca")||!strings.Contains(w.Body.String(),"Statystyki synchronizacji")){t.Fatal("missing calendar sections")};if path=="/calendar/calendar.js"{if !strings.Contains(w.Body.String(),"performance.now")||!strings.Contains(w.Header().Get("Content-Type"),"javascript"){t.Fatal("script route")}}else if !strings.Contains(strings.ToLower(w.Body.String()),"imperium"){t.Fatal(path,w.Body.String())}
  }
 }
 
@@ -103,4 +103,49 @@ func TestGMCPBeforeDateAndContinuousLock(t *testing.T){
   if r:=call("dawn","");!r.Accepted||r.View.Status!="locked"{t.Fatal(r)}
  }
  if now.Unix()-r.View.DateChecked<=dateStaleAfter||s.Views()[1].Status!="locked"{t.Fatal("continuous lock became stale")}
+}
+
+func TestMeasuredLockAndStats(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"calendar.json")
+ s,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)}
+ now:=time.Unix(1800000000,0);s.now=func()time.Time{return now}
+ // Legacy small radius is a refined approximation, not a measured lock.
+ a:=Anchor{Phase:6*hourSeconds-5,At:now.Unix(),Radius:6,Checked:now.Unix(),DateChecked:now.Unix(),Source:"czas"}
+ if e:=s.write("ishtar",a);e!=nil{t.Fatal(e)}
+ if v:=s.Views()[0];v.Status!="approximate"||v.Uncertainty!=6{t.Fatal(v)}
+ call:=func(d,actor,kind,observed string)(Result,error){
+  v,e:=s.Execute(context.Background(),core.Request{Module:"calendar",Command:"observe",Actor:actor,Params:map[string]string{"domain":d,"kind":kind,"observed_at":observed}})
+  if e!=nil{return Result{},e};return v.(Result),nil
+ }
+ r,e:=call("ishtar","api/a","dawn",fmt.Sprint(now.Unix()))
+ if e!=nil||r.View.Status!="locked"||r.View.Uncertainty!=0||r.View.Stats.DawnLocks!=1||r.View.Stats.LastCorrection!=5{t.Fatal(r,e)}
+ now=now.Add(time.Second)
+ r,e=call("ishtar","api/b","dawn",fmt.Sprint(now.Unix()))
+ if e!=nil||r.View.Stats.Duplicates!=1||r.View.Stats.DawnLocks!=1{t.Fatal(r,e)}
+ if _,e:=call("ishtar","api/a","date","bad");e==nil{t.Fatal("invalid observation accepted")}
+ r,e=call("imperium","api/a","dawn",fmt.Sprint(now.Unix()))
+ if e!=nil||r.View.Stats.Pending!=1||r.View.Stats.Accepted!=0{t.Fatal(r,e)}
+ s2,e:=Open(path,time.UTC);if e!=nil{t.Fatal(e)}
+ s2.now=func()time.Time{return now}
+ st:=s2.Views()[0].Stats
+ if st.Observations!=3||st.Accepted!=1||st.Rejected!=1||st.Duplicates!=1||st.MeanAbsCorrection!=5||st.MaxAbsCorrection!=5{t.Fatal(st)}
+ if s2.Views()[1].Stats.Observations!=1{t.Fatal("stats domains mixed")}
+ now=now.Add(7*time.Hour)
+ a=s2.clocks["ishtar"];a.Checked=now.Unix();a.DateChecked=now.Unix();s2.clocks["ishtar"]=a
+ if v:=s2.Views()[0];v.Status!="approximate"||v.Uncertainty!=0{t.Fatal("old GMCP lock retained",v)}
+}
+
+func TestSolarNextSeasonAndYear(t *testing.T) {
+ s,e:=Open(filepath.Join(t.TempDir(),"calendar.json"),time.UTC);if e!=nil{t.Fatal(e)}
+ now:=int64(1800000000)
+ // Exactly at sunset on the final day of Saovine, next events use Yule.
+ v:=s.solar("ishtar",44*daySeconds+17*hourSeconds,now)
+ if v.Daylight||v.Dawn.Date!="1 Yule"||v.Dawn.Hour!="08:00"||v.Dawn.At!=now+15*hourSeconds||
+    v.Dusk.Date!="1 Yule"||v.Dusk.Hour!="16:00"||v.Dusk.At!=now+23*hourSeconds||v.Dawn.Remaining!="30m 00s"{t.Fatal(v)}
+ v=s.solar("ishtar",yearSeconds("ishtar")-1,now)
+ if v.Dawn.Date!="1 Saovine"||v.Dawn.Hour!="06:00"||v.Dawn.At!=now+6*hourSeconds+1{t.Fatal(v)}
+ v=s.solar("imperium",yearSeconds("imperium")-1,now)
+ if v.Dawn.Date!="Hexenstag"||v.Dawn.Hour!="08:00"||v.Dusk.At!=now+17*hourSeconds+1{t.Fatal(v)}
+ v=s.solar("ishtar",6*hourSeconds,now)
+ if !v.Daylight||v.Dawn.Date!="2 Saovine"||v.Dusk.Date!="1 Saovine"||v.Dusk.At!=now+11*hourSeconds{t.Fatal(v)}
 }

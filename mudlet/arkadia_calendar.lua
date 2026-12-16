@@ -1,7 +1,7 @@
 -- Distributed calendar client. Only game-issued observations are forwarded.
 -- The server owns the clock/date model. Local GMCP is never polled or queried.
 if ArkadiaCalendar and ArkadiaCalendar.stop then ArkadiaCalendar.stop() end
-ArkadiaCalendar={enabled=false,generation=0,handlers={},lastErrorAt=0}
+ArkadiaCalendar={enabled=false,generation=0,handlers={},lastErrorAt=0,models={},clockWanted=true,clockX=-1,clockY=-1,widgetName="ArkadiaBotCalendarClock"}
 local K=ArkadiaCalendar
 local B=ArkadiaBot
 local label={waiting="BRAK SYNC",approximate="PRZYBLIZONY",locked="LOCK",conflict="ROZBIEZNOSC",stale="NIEAKTUALNY"}
@@ -42,14 +42,35 @@ local function reportError(err,status,manual)
   if status==401 or status==403 or status==404 then K.stop();say("Synchronizacja zatrzymana. Sprawdz /bot config test.") end
 end
 local function statusLine(v)
-  return (label[v.status] or "NIEZNANY")..(v.date and v.date~="" and (" | "..v.date.." "..v.hour.." IG | +/-"..tostring(v.uncertainty_seconds).."s RL") or "")
+  local text=(label[v.status] or "NIEZNANY")..(v.date and v.date~="" and (" | "..v.date.." "..v.hour.." IG") or "")
+  if v.status=="approximate" and type(v.uncertainty_seconds)=="number" and v.uncertainty_seconds>0 then text=text.." | +/-"..v.uncertainty_seconds.."s RL" end
+  return text
 end
-local function show(v,rows)
+local function showStats(v)
+  local st=v.stats
+  if type(st)~="table" then say("Brak statystyk. Zaktualizuj backend.");return end
+  local function num(k) return tonumber(st[k]) or 0 end
+  say("Statystyki "..v.domain.." | obserwacje: "..num("observations").." (czas: "..num("dates")..", GMCP: "..num("gmcp")..")")
+  say("Przyjete: "..num("accepted").." | duplikaty: "..num("duplicates").." | oczekujace: "..num("pending").." | odrzucone: "..num("rejected").." | konflikty: "..num("conflicts"))
+  say("LOCK wschody: "..num("dawn_locks").." | zmierzchy: "..num("dusk_locks").." | korekty: "..num("corrections"))
+  if num("last_lock_at")>0 then say("Ostatni nowy LOCK: "..math.max(0,math.floor(((v.server_now or 0)-num("last_lock_at"))/60)).." min temu") end
+  if num("corrections")>0 then
+    say(string.format("Korekta ostatnia: %+ds | srednia bezwzgl.: %.1fs | maks.: %ds RL",num("last_correction_seconds"),num("mean_abs_correction_seconds"),num("max_abs_correction_seconds")))
+  end
+end
+local function show(v,rows,stats)
   if type(v)~="table" or type(v.domain)~="string" or type(v.status)~="string" or type(v.events)~="table" then say("Nieprawidlowy format kalendarza. Sprawdz wersje backendu.");return end
   say((v.domain=="ishtar" and "Ishtar" or "Imperium").." | "..statusLine(v))
   if type(v.note)=="string" and v.note~="" then say(v.note) end
   if v.checked_at and v.checked_at>0 then say("Ostatni pomiar: "..math.max(0,math.floor((v.server_now-v.checked_at)/60)).." min temu") end
   if v.gmcp_at and v.gmcp_at>0 then say("Ostatni GMCP: "..(v.gmcp_kind=="dawn" and "wschod" or "zachod").." | "..math.max(0,math.floor((v.server_now-v.gmcp_at)/60)).." min temu") end
+  if type(v.solar)=="table" then
+    for _,x in ipairs({{"Wschod",v.solar.dawn},{"Zmierzch",v.solar.dusk}}) do
+      local e=x[2]
+      if type(e)=="table" then say(x[1]..": "..B.safeMessage(e.date).." "..B.safeMessage(e.hour).." IG | "..B.safeMessage(e["local"]).." RL | za "..B.safeMessage(e.remaining)) end
+    end
+  end
+  if stats then showStats(v) end
   if not rows or #v.events==0 then return end
   echo(string.format("%-30s | %-20s | %-11s | %s\n","SWIETO","DATA IG","TERMIN RL","ZA ILE"))
   echo(string.rep("-",83).."\n")
@@ -61,16 +82,156 @@ local function show(v,rows)
     end
   end
 end
-function K.fetch(d,manual,rows)
+-- A separate live view per domain; HTML/Discord and the Mudlet widget use
+-- the same server phase and year periods. No dependency on another clock.
+local function remember(v,sentAt)
+  if type(v)~="table" or (v.domain~="ishtar" and v.domain~="imperium") then return end
+  clockSample(v,sentAt)
+  local received=getEpoch()
+  local serverMS=tonumber(v.server_now_ms) or ((tonumber(v.server_now) or 0)*1000)
+  local old=K.models[v.domain]
+  if old and old.serverMS>serverMS then return end
+  local rtt=math.max(0,received-sentAt)
+  -- A delayed response still works; avoid enormous estimates after sleep.
+  local correction=math.min(rtt/2,1.5)
+  K.models[v.domain]={view=v,localAt=received,serverMS=serverMS,
+    serverTime=serverMS/1000+correction,
+    phase=(tonumber(v.phase_seconds) or 0)+serverMS/1000-(tonumber(v.server_now) or serverMS/1000)+correction}
+  K.lastView=v
+  if K.renderClock then K.renderClock() end
+end
+local function pad(n) return string.format("%02d",n) end
+local function countdown(n)
+  n=math.max(0,math.ceil(n))
+  return string.format("%02d:%02d",math.floor(n/60),n%60)
+end
+function K.clockState(d,now)
+  local m=K.models[d]
+  if not m then return nil end
+  local v=m.view
+  if not v.checked_at or v.checked_at<=0 or type(v.phase_seconds)~="number" or
+     type(v.year_seconds)~="number" or v.year_seconds<=0 or type(v.periods)~="table" then return nil end
+  local elapsed=math.max(0,now-m.localAt)
+  local phase=(m.phase+elapsed)%v.year_seconds
+  local dayIndex=math.floor(phase/2880)
+  local dayPhase=phase%2880
+  local days=math.floor(v.year_seconds/2880)
+  local function period(idx)
+    local day=idx%days+1
+    for _,p in ipairs(v.periods) do
+      if day<=p.days then return p,p.days==1 and p.name or (day.." "..p.name) end
+      day=day-p.days
+    end
+  end
+  local p,date=period(dayIndex)
+  if not p or type(p.dawn)~="number" or type(p.dusk)~="number" then return nil end
+  local nowRL=m.serverTime+elapsed
+  local status=v.status
+  if nowRL-v.checked_at>21600 or (not v.gmcp_at and nowRL-(v.date_checked_at or 0)>86400) then status="stale"
+  elseif status=="locked" and (not v.gmcp_at or nowRL-v.gmcp_at>21600) then status="approximate" end
+  local minute=math.floor(dayPhase/2)
+  local function solar(kind)
+    local hour=p[kind]
+    local left=hour*120-dayPhase
+    if left<=0 then local nextP=period(dayIndex+1);hour=nextP[kind];left=2880+hour*120-dayPhase end
+    return {hour=pad(hour)..":00",left=left}
+  end
+  local dawn,dusk=solar("dawn"),solar("dusk")
+  local daylight=dayPhase>=p.dawn*120 and dayPhase<p.dusk*120
+  return {status=status,date=date,day=dayIndex+1,yearDays=days,
+    hour=pad(math.floor(minute/60))..":"..pad(minute%60),daylight=daylight,dawn=dawn,dusk=dusk}
+end
+
+-- Native Mudlet label. No global console borders, no external package and
+-- one timer per running widget. Click to request the full calendar.
+local function escapeHTML(s)
+  return (B.safeMessage(s):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
+end
+local function geometry()
+  local w,h=getMainWindowSize()
+  if type(w)~="number" or type(h)~="number" or w<=0 or h<=0 then return 0,0,320,68 end
+  local width,height=math.min(320,w),math.min(68,h)
+  local x=K.clockX>=0 and K.clockX or w-width-8
+  local y=K.clockY>=0 and K.clockY or 8
+  return math.max(0,math.min(x,w-width)),math.max(0,math.min(y,h-height)),width,height
+end
+local function destroyClock()
+  if K.clockTimer then pcall(killTimer,K.clockTimer);K.clockTimer=nil end
+  if K.widgetCreated then pcall(deleteLabel,K.widgetName);K.widgetCreated=false end
+  K.widgetHTML=nil;K.widgetGeometry=nil
+end
+function K.renderClock()
+  if not K.widgetCreated then return end
+  local x,y,w,h=geometry()
+  local g=table.concat({x,y,w,h},":")
+  if K.widgetGeometry~=g then
+    pcall(moveWindow,K.widgetName,x,y);pcall(resizeWindow,K.widgetName,w,h)
+    K.widgetGeometry=g
+  end
+  local d=domain() or K.observedDomain
+  local v=K.clockState(d,getEpoch())
+  local title=d=="ishtar" and "ISHTAR" or d=="imperium" and "IMPERIUM" or "ARKADIA"
+  local html
+  if v then
+    local day=K.domain==d and K.daylight
+    if day==nil or K.domain~=d then day=v.daylight end
+    local color=v.status=="locked" and "#82d9af" or "#f2c579"
+    local sky=day and "DZIEN" or "NOC"
+    local edge,name=v.dawn,"Wschod"
+    if v.dusk.left<v.dawn.left then edge,name=v.dusk,"Zmierzch" end
+    html='<center><span style="font-size:10pt;color:#c5d2e3;">'..title..' &nbsp;|&nbsp; '..sky..
+      ' &nbsp;|&nbsp; <span style="color:'..color..';">'..escapeHTML(label[v.status] or v.status)..'</span></span><br>'..
+      '<span style="font-size:16pt;font-weight:bold;color:#f5f7fb;">'..v.hour..'</span> &nbsp; <span style="font-size:10pt;color:#e5edf8;">'..
+      escapeHTML(v.date)..' ('..v.day..'/'..v.yearDays..')</span><br>'..
+      '<span style="font-size:10pt;color:#e8c58a;">'..name..' '..edge.hour..' IG &nbsp;|&nbsp; za '..countdown(edge.left)..' RL</span></center>'
+  else
+    html='<center><span style="color:#c5d2e3;">'..title..' &nbsp;|&nbsp; BRAK SYNC</span><br><span style="font-size:16pt;color:#f5f7fb;">--:--</span><br><span style="color:#e8c58a;">/kal sync</span></center>'
+  end
+  if html~=K.widgetHTML then
+    pcall(echo,K.widgetName,html);K.widgetHTML=html
+  end
+end
+local function ensureClock()
+  if not K.enabled or not K.clockWanted then destroyClock();return end
+  if K.widgetCreated then K.renderClock();return end
+  if type(createLabel)~="function" or type(deleteLabel)~="function" or type(getMainWindowSize)~="function" or
+     type(moveWindow)~="function" or type(resizeWindow)~="function" then return end
+  local x,y,w,h=geometry()
+  local ok,created=pcall(createLabel,K.widgetName,x,y,w,h,1)
+  if not ok or not created then say("Nie udalo sie utworzyc zegara Mudleta.");return end
+  K.widgetCreated=true;K.widgetGeometry=nil
+  if type(setLabelStyleSheet)=="function" then pcall(setLabelStyleSheet,K.widgetName,
+    "background-color: #202c3c; border: 1px solid #53677d; border-radius: 6px; color: #eef4fc;") end
+  if type(setLabelClickCallback)=="function" then pcall(setLabelClickCallback,K.widgetName,function() if K.enabled then K.command("list","") end end) end
+  local g=K.generation
+  local function tick()
+    K.clockTimer=nil
+    if g~=K.generation or not K.widgetCreated or not K.enabled then return end
+    K.renderClock()
+    K.clockTimer=tempTimer(0.5,tick)
+  end
+  tick()
+end
+function K.configureClock(wanted,x,y)
+  local change=K.clockWanted~=wanted
+  K.clockWanted=wanted==true;K.clockX=tonumber(x) or -1;K.clockY=tonumber(y) or -1
+  if K.enabled then
+    ensureClock()
+    if change then
+      if K.clockWanted then K.fetch(domain(),false,false) end
+      if K.schedulePoll then K.schedulePoll() end
+    end
+  end
+end
+function K.fetch(d,manual,rows,stats)
   local g=K.generation
   local sentAt=getEpoch()
   B.request("calendar","list",{domain=d or "all"},function(v,err,status)
     if g~=K.generation then return end
     if err then reportError(err,status,manual);return end
     local function received(x)
-      clockSample(x,sentAt)
-      K.lastView=x
-      if manual then show(x,rows);return end
+      remember(x,sentAt)
+      if manual then show(x,rows,stats);return end
       K.autoStates=K.autoStates or {}
       if K.autoStates[x.domain]~=x.status and (x.status=="waiting" or x.status=="stale" or x.status=="conflict") then
         say(x.domain..": "..statusLine(x).." | "..(x.note or "Wpisz /kal sync."))
@@ -94,8 +255,7 @@ local function observation(d,kind,line)
     if g~=K.generation then return end
     if err then reportError(err,status,true);return end
     if type(v)~="table" or type(v.view)~="table" then reportError("Nieprawidlowa odpowiedz synchronizacji.",nil,manual);return end
-    clockSample(v.view,sentAt)
-    K.lastView=v.view
+    remember(v.view,sentAt)
     -- Every actual transition gets an acknowledgment, also on an existing LOCK.
     say(B.safeMessage(v.message).." | "..statusLine(v.view))
     if not v.accepted then K.lastErrorAt=getEpoch() end
@@ -130,6 +290,7 @@ function K.onTime(event)
   local old=K.daylight
   K.daylight=daylight -- repeated room.info/objects.data must not resend the edge
   if old~=nil and old~=daylight then observation(d,daylight and "dawn" or "dusk") end
+  K.renderClock()
 end
 function K.onRoom() K.onTime("gmcp.room.info") end
 function K.start()
@@ -146,20 +307,26 @@ function K.start()
     registerAnonymousEventHandler("gmcp.objects.data",K.onTime)
   }
   K.fetch(K.domain,false,false)
-  local function poll()
-    if not K.enabled then return end
-    K.fetch(domain(),false,false)
-    K.pollTimer=tempTimer(300,poll)
-  end
-  K.pollTimer=tempTimer(300,poll)
+  ensureClock()
+  K.schedulePoll()
   say("Pasywna synchronizacja wlaczona. /kal - kalendarz, /kal sync - komenda czas.")
+end
+function K.schedulePoll()
+  if K.pollTimer then pcall(killTimer,K.pollTimer);K.pollTimer=nil end
+  if not K.enabled then return end
+  local g=K.generation
+  K.pollTimer=tempTimer(K.widgetCreated and 30 or 300,function()
+    K.pollTimer=nil
+    if K.enabled and g==K.generation then K.fetch(domain(),false,false);K.schedulePoll() end
+  end)
 end
 function K.stop()
   K.enabled=false;K.generation=K.generation+1
+  destroyClock()
   if K.trigger then pcall(killTrigger,K.trigger);K.trigger=nil end
   if K.pollTimer then pcall(killTimer,K.pollTimer);K.pollTimer=nil end
   for _,id in ipairs(K.handlers or {}) do pcall(killAnonymousEventHandler,id) end
-  K.handlers={};K.daylight=nil;K.domain=nil;K.awaitTime=nil;K.observedDomain=nil;K.lastView=nil;K.lastStatus=nil;K.autoStates=nil;K.clockOffset=nil;K.clockSampleAt=nil
+  K.handlers={};K.models={};K.daylight=nil;K.domain=nil;K.awaitTime=nil;K.observedDomain=nil;K.lastView=nil;K.lastStatus=nil;K.autoStates=nil;K.clockOffset=nil;K.clockSampleAt=nil
 end
 function K.command(cmd,arg)
   if cmd=="sync" then
@@ -169,11 +336,11 @@ function K.command(cmd,arg)
     send("czas") -- only explicit user action; no automatic game commands
     return
   end
-  if cmd=="list" or cmd=="status" then
+  if cmd=="list" or cmd=="status" or cmd=="stats" then
     local d=(arg or ""):lower()
-    if d=="" then d=domain() or K.observedDomain;if not d and cmd=="status" then d="all" end end
+    if d=="" then d=domain() or K.observedDomain;if not d and cmd~="list" then d="all" end end
     if d~="ishtar" and d~="imperium" and d~="all" then say("Nieznana domena. Wpisz czas lub /kal ishtar albo /kal imperium.");return end
-    K.fetch(d,true,cmd=="list");return
+    K.fetch(d,true,cmd=="list",cmd=="stats");return
   end
-  say("Uzyj /kal, /kal sync, /kal status, /kal help.")
+  say("Uzyj /kal, /kal sync, /kal status, /kal stats, /kal zegar, /kal help.")
 end

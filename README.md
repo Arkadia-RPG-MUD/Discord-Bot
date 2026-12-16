@@ -1,6 +1,14 @@
-# Arkadia Bot — framework gildii v0.10.1
+# Arkadia Bot — framework gildii v0.10.2
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.2 — LOCK, statystyki, wschód i zmierzch oraz zegar Mudleta
+
+- LOCK oznacza świeżą kotwicę z rzeczywistej zmiany flagi GMCP (nie tylko wąski przedział z komendy `czas`). Przy LOCK interfejs nie pokazuje ±; przybliżony przedział jest pokazany tylko wtedy, gdy jest dostępny. Nie oznacza to matematycznej gwarancji zerowego opóźnienia sieci. Stara kotwica bez potwierdzonego GMCP pozostaje przybliżona do następnego pomiaru przejścia.
+- Statystyki osobno na domenę w `CALENDAR_FILE.stats.json` (np. calendar.json.stats.json): liczba obserwacji daty/GMCP, przyjęte, duplikaty, oczekujące, odrzucone, konflikty, liczba nowych LOCK wschodu/zmierzchu oraz ostatnia, średnia bezwzględna i maksymalna bezwzględna korekta w sekundach RL. Zbieranie zaczyna się po aktualizacji; reset kotwicy nie kasuje statystyk. Dane zbiorcze bez identyfikatorów graczy. WWW: rozwijane Statystyki synchronizacji; Mudlet: `/kal stats`, `/kal stats all`.
+- Najbliższe wschody i zmierzchy z godziną IG, czasem RL i odliczaniem według sezonów, z obsługą kolejnego dnia i roku. WWW odlicza sekundy lokalnie; Discord używa znaczników czasu; Mudlet `/kal` pokazuje oba terminy, a zegar najbliższy. Są to prognozy na podstawie tabel sezonowych; odczyt GMCP nadal koryguje właściwy zegar, także w razie różnicy wobec tabeli.
+- Zegar Mudleta (domyślnie ON tylko przy działającym, dozwolonym module) prezentuje domenę, dzień/noc, godzinę, datę, dzień roku, stan LOCK i odliczanie. Działa od kotwicy serwera, interpoluje lokalnie; HTTP do własnego serwera co 30 s przy widocznym zegarze, co 5 min bez niego. Nie wysyła automatycznie komendy do gry. Kliknięcie zegara wyświetla `/kal`. `/kal zegar on|off|status`, `/kal zegar pozycja X Y` (piksele), `/kal zegar reset` (domyślnie prawy górny róg). Preferencje w profilu Mudleta. Stary pasek czasu można wyłączyć/odinstalować po sprawdzeniu nowego.
+- Aktualizuj zarówno backend, jak i Mudlet. Po wdrożeniu w razie potrzeby wykonaj `/kal sync` i poczekaj na najbliższe przejście GMCP. Kompilację i publikację paczki wykonuje dotychczasowe CI.
 
 ## v0.10.1 — GMCP i zegar WWW na żywo
 

@@ -1,21 +1,41 @@
 package discord
-import("arkadia-bot/internal/calendar";"fmt";"strings")
-// Relative timestamps are rendered by Discord in each viewer's time zone;
-// the board doesn't have to edit every minute just to update countdowns.
+
+import (
+ "arkadia-bot/internal/calendar"
+ "fmt"
+ "strings"
+ "unicode/utf8"
+)
+
+// Discord formats timestamps in the viewer's time zone. Keep the two solar
+// forecasts even with many holidays, and leave room below the 2000-char limit.
 func calendarText(views []calendar.View)string {
  var b strings.Builder
- b.WriteString("**Kalendarz Arkadii — nadchodzące święta**\n")
+ b.WriteString("**Kalendarz Arkadii**\n")
+ if len(views)==0{return b.String()}
+ budget:=(1900-utf8.RuneCountInString(b.String()))/len(views)
  for _,v:=range views{
+  var section strings.Builder
   title:="Ishtar";if v.Domain=="imperium"{title="Imperium"}
-  fmt.Fprintf(&b,"\n**%s · %s**",title,calendar.StatusLabel(v.Status))
-  if v.Checked>0{fmt.Fprintf(&b," · pomiar <t:%d:R> · ±%d s RL",v.Checked,v.Uncertainty)}
-  b.WriteString("\n")
-  if v.Note!=""{b.WriteString(v.Note+"\n")}
+  fmt.Fprintf(&section,"\n**%s · %s**",title,calendar.StatusLabel(v.Status))
+  if v.Checked>0{fmt.Fprintf(&section," · pomiar <t:%d:R>",v.Checked)}
+  if v.Status=="approximate"&&v.Uncertainty>0{fmt.Fprintf(&section," · ±%d s RL",v.Uncertainty)}
+  section.WriteString("\n")
+  if v.Solar!=nil {
+   for _,x:=range []struct{name string; event calendar.SolarEvent}{{"Wschód",v.Solar.Dawn},{"Zmierzch",v.Solar.Dusk}}{
+    fmt.Fprintf(&section,"- %s %s IG · <t:%d:T> · <t:%d:R>\n",x.name,x.event.Hour,x.event.At,x.event.At)
+   }
+  }else{section.WriteString("Wschód / zmierzch: brak synchronizacji.\n")}
+  if v.Note!=""{section.WriteString(v.Note+"\n")}
   events:=v.Events;if len(views)>1&&len(events)>6{events=events[:6]}
   for _,e:=range events{
-   if e.Active{fmt.Fprintf(&b,"- **%s** (%s) · trwa do <t:%d:t>\n",e.Name,e.Date,e.End)
-   }else{fmt.Fprintf(&b,"- %s (%s) · <t:%d:f> · <t:%d:R>\n",e.Name,e.Date,e.Start,e.Start)}
+   var line string
+   if e.Active{line=fmt.Sprintf("- **%s** (%s) · trwa do <t:%d:t>\n",e.Name,e.Date,e.End)
+   }else{line=fmt.Sprintf("- %s (%s) · <t:%d:f> · <t:%d:R>\n",e.Name,e.Date,e.Start,e.Start)}
+   if utf8.RuneCountInString(section.String())+utf8.RuneCountInString(line)>budget{break}
+   section.WriteString(line)
   }
+  b.WriteString(section.String())
  }
  return b.String()
 }

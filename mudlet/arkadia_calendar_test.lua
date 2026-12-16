@@ -1,7 +1,15 @@
 local sent,requests,out,handlers,triggers,timers={},{},{},{},{},{}
 local serial,epoch=0,1700000000
 local function handle(t,v) serial=serial+1;t[serial]=v;return serial end
-function echo(s) out[#out+1]=s end
+local widgetText,widgetExists,widgetPos
+function echo(s,html) if html then widgetText=html else out[#out+1]=s end end
+function createLabel(n,x,y,w,h,fill) assert(n=="ArkadiaBotCalendarClock");widgetExists=true;return true end
+function deleteLabel(n) widgetExists=false end
+function getMainWindowSize() return 1000,700 end
+function moveWindow(n,x,y) widgetPos={x,y} end
+function resizeWindow() end
+function setLabelStyleSheet() end
+function setLabelClickCallback() end
 function setFgColor() end
 function resetFormat() end
 function getEpoch() return epoch end
@@ -24,6 +32,8 @@ local function fire(event)
 end
 K.start()
 assert(#sent==0 and #requests==1 and requests[1][3].domain=="ishtar")
+assert(widgetExists and widgetText:find("BRAK SYNC",1,true))
+assert(widgetPos[1]==672 and widgetPos[2]==8)
 -- Server clock sample corrects a deliberately offset local clock.
 requests[1][4]({domain="ishtar",status="waiting",server_now_ms=1700000010000})
 fire("gmcp.room.time")
@@ -32,9 +42,19 @@ gmcp.room.info.num=43;fire("gmcp.room.info")
 gmcp.room.time.daylight=true;fire("gmcp.room.time")
 assert(#requests==2 and requests[2][3].kind=="dawn" and requests[2][3].observed_at=="1700000010","move must not discard baseline; use corrected timestamp")
 local function ack(i,d,message)
- requests[i][4]({accepted=true,message=message,view={domain=d,status="locked",date="1 Saovine",hour="06:00",uncertainty_seconds=2,server_now=1700000010,gmcp_at=1700000010}})
+ requests[i][4]({accepted=true,message=message,view={domain=d,status="locked",date="1 Saovine",hour="06:00",uncertainty_seconds=2,server_now=1700000010,gmcp_at=1700000010,checked_at=1700000010,date_checked_at=1700000010,
+ phase_seconds=720,year_seconds=360*2880,periods={{name="Saovine",days=360,dawn=6,dusk=17}}}})
 end
 ack(2,"ishtar","GMCP LOCK")
+assert(widgetText:find("LOCK",1,true) and widgetText:find("06:00",1,true))
+assert(not table.concat(out):find("+/-",1,true))
+local n=#requests
+epoch=epoch+2;K.renderClock()
+assert(widgetText:find("06:01",1,true) and #requests==n,"local clock must tick without HTTP")
+epoch=epoch-2
+local clock=K.clockState("ishtar",epoch+11*120)
+assert(not clock.daylight and clock.dawn.hour=="06:00" and clock.dusk.left==2880)
+K.configureClock(true,20,40);assert(widgetPos[1]==20 and widgetPos[2]==40)
 fire("gmcp.room.info");fire("gmcp.objects.data");fire("gmcp.room.time")
 assert(#requests==2,"repeated events must not resend transition")
 gmcp.room.info.num=44;gmcp.room.time.daylight=false;fire("gmcp.objects.data")
@@ -52,7 +72,10 @@ requests[6][4]({domain="imperium",status="locked",date="3 Sigmarzeit",hour="05:1
 assert(table.concat(out):find("Sigmarfest",1,true))
 K.command("sync","");assert(#sent==1 and sent[1]=="czas")
 local old=K.generation;K.stop()
-assert(not K.enabled and next(handlers)==nil and next(triggers)==nil and next(timers)==nil and K.generation>old)
+assert(not widgetExists and not K.enabled and next(handlers)==nil and next(triggers)==nil and next(timers)==nil and K.generation>old)
 K.onDate("Jest w przyblizeniu piata rano, trzeci dzien miesiaca Sigmarzeit wedlug Kalendarza Imperialnego.")
 assert(#requests==6)
+K.configureClock(false,20,40);K.start();assert(not widgetExists)
+K.configureClock(true,-1,-1);assert(widgetExists and widgetPos[1]==672)
+K.stop();assert(not widgetExists and next(timers)==nil)
 print("Calendar Mudlet: GMCP room/time/objects, movement, domain switch, duplicate and timestamps PASS")

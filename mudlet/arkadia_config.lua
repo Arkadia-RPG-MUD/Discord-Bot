@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true}
+local C={server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,7 +29,10 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
-    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do
+      if type(d[k])=="number" and d[k]>=-1 and d[k]<=10000 and d[k]==math.floor(d[k]) then C[k]=d[k] end
+    end
   end
 end
 local function apply()
@@ -41,6 +44,7 @@ local function apply()
   ArkadiaMob.token=B.token
   ArkadiaMob.mapOn=C.mob_map
   B.updater.auto=C.auto_update
+  if ArkadiaCalendar and ArkadiaCalendar.configureClock then ArkadiaCalendar.configureClock(C.calendar_clock,C.calendar_clock_x,C.calendar_clock_y) end
 end
 local function save(nextConfig)
   local tmp=file..".tmp"
@@ -178,6 +182,26 @@ function B.command(module,command,raw)
           if command=="off" then ArkadiaCalendar.stop();say("Synchronizacja kalendarza OFF.")
           else say("Synchronizacja kalendarza ON.");applyPreferences() end
         end
+        return
+      end
+      if command=="zegar" or command=="clock" then
+        local arg=(raw or ""):match("^%s*(.-)%s*$"):lower()
+        if arg=="" or arg=="status" then
+          say("Zegar: "..(C.calendar_clock and "ON" or "OFF").." | Pozycja: "..(C.calendar_clock_x<0 and "auto" or (C.calendar_clock_x..", "..C.calendar_clock_y)).." | /kal zegar on|off|pozycja X Y|reset")
+          return
+        end
+        local n=copyConfig()
+        if arg=="on" or arg=="off" then n.calendar_clock=arg=="on"
+        elseif arg=="reset" then n.calendar_clock_x=-1;n.calendar_clock_y=-1
+        else
+          local x,y=arg:match("^pozycja%s+(%d+)%s+(%d+)$")
+          x,y=tonumber(x),tonumber(y)
+          if not x or not y or x>10000 or y>10000 then say("Uzyj /kal zegar on|off|status|pozycja X Y|reset (0-10000 px).");return end
+          n.calendar_clock_x=x;n.calendar_clock_y=y
+        end
+        if not save(n) then say("Blad zapisu konfiguracji.");return end
+        C=n;ArkadiaCalendar.configureClock(C.calendar_clock,C.calendar_clock_x,C.calendar_clock_y)
+        say("Zegar: "..(C.calendar_clock and "ON" or "OFF").." | Zapisano ustawienia."..(C.calendar_clock and not C.calendar_enabled and " Wlacz modul: /kal on." or ""))
         return
       end
       return ArkadiaCalendar.command(command,raw)

@@ -15,6 +15,8 @@ func mudletHelp(target string, can func(string) bool) (string, bool) {
 /kal zegar pozycja X Y - polozenie w pikselach
 /kal zegar reset - automatyczne polozenie
 /kal sync - wysyla komende czas na wyrazne zadanie
+/kal system - pomiar Ciemnosci i ostatniej Apokalipsy
+/kal system auto on|off|status - automatyczne pomiary co ok. 30 min (domyslnie OFF)
 /kal on|off - pasywna synchronizacja
 /bot calendar help`},
 		{"config", `Konfiguracja:

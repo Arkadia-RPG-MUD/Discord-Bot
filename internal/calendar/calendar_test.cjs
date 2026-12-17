@@ -55,3 +55,9 @@ for(const [hour,part] of [[7,"Wschód · ciemno"],[8,"Dzień · jasno"],[19,"Zmi
 assert.equal(solarAt(custom,20*120000).light.hour,"09:00");
 assert.equal(solarAt(custom,2*2880000).season,"Zima");
 assert.equal(solarAt(custom,3*2880000).season,"Lato");
+const {worldUptime} = require("./calendar.js");
+assert.equal(worldUptime(7*86400+4*3600+38*60+32.95),"7 dni 04:38:32");
+assert.equal(worldUptime(86400),"1 dzień 00:00:00");
+assert.equal(worldUptime(-1),"00:00:00");
+assert.equal(worldUptime(clock(sample({server_now:1000},0,0),2000).serverTime-1000),"00:00:02");
+console.log("Calendar WWW: real uptime without game clock, rollover and sub-second correction PASS");

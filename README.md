@@ -1,6 +1,23 @@
-# Arkadia Bot — framework gildii v0.10.11
+# Arkadia Bot — framework gildii v0.10.12
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.12 — Kalendarz · Ciemność i Apokalipsa
+
+W Kalendarzu na WWW oraz w wiadomości **Zegar Arkadii** na kanale kalendarza Discorda widać ostatni restart, wiek świata, odsetek zajętej pamięci LPMud i czas ostatniego pomiaru. Tę samą kartę zwraca `/bot calendar clock`. Ciemność jest wspólna dla Ishtar i Imperium. Działa również bez LOCK i poza zasięgiem mappera. Pomiar nie zmienia zegarów gry.
+
+1. Zaktualizuj backend i zachowaj dotychczasowe dane. Używany jest dotychczasowy kanał kalendarza. Nie trzeba rejestrować nowych komend Discorda.
+2. Po publikacji wydania Mudleta użyj `/bot update now` lub uruchom profil z włączonymi aktualizacjami. Konto musi mieć dostęp do Kalendarza, a moduł ma być włączony przez `/kal on`.
+3. Wpisz w grze `system` albo użyj `/kal system`. Sprawdź datę restartu i procent Ciemności na WWW oraz Discordzie. Sam przycisk **Synchronizuj** na WWW odświeża dane serwera.
+4. Aby zbierać serię bez ręcznego wpisywania polecenia, włącz `/kal system auto on`. Stan sprawdzisz przez `/kal system auto status`, a automatyczne polecenia wyłączysz przez `/kal system auto off`. Ustawienie jest zapisywane w profilu i domyślnie wyłączone. Wyłączenie automatu nadal pozwala odczytywać odpowiedzi na ręczne `system`.
+
+**Zbieranie danych.** Przy odświeżaniu kalendarza połączony profil z rozpoznaną postacią i włączonym automatem sprawdza, czy od ostatniego pomiaru minęło 30 minut. Serwer przydziela zadanie jednemu profilowi na minutę. Przy braku odpowiedzi inny profil może spróbować ponownie. Bez zalogowanych graczy pomiary się zatrzymują. Mudlet przesyła cztery wartości z odpowiedzi na `system`. Serwer odczytuje daty według Europe/Warsaw, sprawdza je z czasem istnienia świata i odrzuca spóźnione lub niespójne dane.
+
+**Prognoza.** Tempo w punktach procentowych na dobę rzeczywistą wyznacza regresja liniowa z maksymalnie 72 godzin bieżącego cyklu. Potrzebne są co najmniej dwa pomiary oddalone o co najmniej 6 godzin. W każdym kwadransie zostaje ostatni odczyt. Przy dodatnim trendzie i wzroście od początku badanego okresu termin liczymy od ostatniego pomiaru, dodając różnicę do progu podzieloną przez tempo. Prognozę wstrzymujemy po 6 godzinach bez pomiaru. Przekroczony termin wymaga potwierdzenia, a wynik wykraczający poza 60 dni pokazujemy jako „Ponad 60 dni”.
+
+**Interpretacja.** Progi 94% i 95% wyznaczają orientacyjny przedział Apokalipsy. Termin 100% zakłada dalszy wzrost bez restartu. Dodatkowo zawsze podajemy daty 14 i 15 dób od odrodzenia. To osobny punkt odniesienia, dostępny już po pierwszym odczycie. Serwer nie zakłada zerowego zużycia pamięci po starcie.
+
+**Historia.** Na WWW rozwiń „Pomiary i poprzednie cykle”. Wykres przedstawia bieżący cykl. Późniejsza data odrodzenia rozpoczyna nową serię. Zachowujemy podsumowania 24 wcześniejszych cykli z datami restartów, ostatnim pomiarem, zaobserwowanym maksimum i tempem. Brak danych pomiędzy restartami może oznaczać pominięty cykl. W kopiach zapasowych uwzględnij plik `<CALENDAR_FILE>.world.json` (domyślnie `data/calendar.json.world.json`). Plik powstaje przy pierwszym pomiarze.
 
 ## v0.10.11 — Discord · klucze i magia
 

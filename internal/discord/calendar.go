@@ -29,7 +29,52 @@ func calendarData(views []calendar.View, clock bool) M {
 			embeds = append(embeds, agendaEmbed(name, v, len(views) == 1))
 		}
 	}
+	if clock && len(views) > 0 && views[0].World != nil {
+		embeds = append(embeds, worldEmbed(views[0].World))
+	}
 	return M{"content": "## " + title, "embeds": embeds, "allowed_mentions": M{"parse": []string{}}}
+}
+
+// Discord advances relative timestamps itself, without edits on every tick.
+func worldEmbed(w *calendar.WorldView) M {
+	if w.BornAt == 0 {
+		return M{"title": "🌘  Ciemność", "color": 0x788496, "description": "Brak pomiarów. W Mudlecie wpisz `system`."}
+	}
+	color := 0xA08DE9
+	switch {
+	case w.Stale:
+		color = 0x788496
+	case w.Percent >= 94:
+		color = 0xE66B64
+	case w.Percent >= 90:
+		color = 0xE5A94F
+	}
+	lines := []string{
+		fmt.Sprintf("Ostatnia Apokalipsa   **<t:%d:f>**   ·   <t:%d:R>", w.BornAt, w.BornAt),
+		fmt.Sprintf("Wiek świata   **%s**   ·   pomiar <t:%d:R>", w.MeasuredUptime(), w.MeasuredAt),
+		fmt.Sprintf("Zajętość pamięci LPMud   ·   maksimum **%d%%**", w.Peak),
+	}
+	if w.Rate != nil {
+		lines = append(lines, fmt.Sprintf("Tempo **%s**   ·   próbki **%d**   ·   okres %d h %02d min", w.RateLabel(), w.TrendCount, w.Span/3600, w.Span/60%60))
+	}
+	lines = append(lines, "", "**Prognoza**   ·   Apokalipsa zwykle przy 94–95%")
+	if w.Note != "" {
+		lines = append(lines, w.Note)
+	}
+	for _, target := range w.Targets {
+		text := target.Label
+		if target.At > 0 {
+			text = fmt.Sprintf("<t:%d:f>   ·   <t:%d:R>", target.At, target.At)
+		} else if w.Note != "" && target.Percent > w.Percent {
+			continue
+		}
+		if target.Percent == 100 {
+			text += " (teoretycznie)"
+		}
+		lines = append(lines, fmt.Sprintf("**%d%%**   %s", target.Percent, text))
+	}
+	lines = append(lines, fmt.Sprintf("Typowe 14–15 dób od restartu   ·   <t:%d:d> – <t:%d:d>", w.TypicalFrom, w.TypicalTo))
+	return M{"title": fmt.Sprintf("🌘  Ciemność   ·   %d%%", w.Percent), "color": color, "description": strings.Join(lines, "\n")}
 }
 
 func calendarReply(views []calendar.View, clock bool) M {

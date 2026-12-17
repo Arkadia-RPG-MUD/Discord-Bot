@@ -9,7 +9,7 @@ import (
 	"arkadia-bot/internal/core"
 )
 
-const Release = "0.10.11"
+const Release = "0.10.12"
 
 func Version() string {
 	v := "v" + Release

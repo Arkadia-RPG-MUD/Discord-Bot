@@ -84,8 +84,14 @@
 
   // Testable without DOM or npm. In the browser, bootstrap the authenticated
   // page; the same functions are executed in the production UI.
+  function worldUptime(seconds) {
+    const s = Math.max(0, Math.floor(seconds));
+    const days = Math.floor(s/86400);
+    return (days ? days+(days===1 ? " dzień " : " dni ") : "")+
+      [Math.floor(s/3600)%24, Math.floor(s/60)%60, s%60].map(pad).join(":");
+  }
   if (typeof module === "object" && module.exports) {
-    module.exports = {sample, clock, eventState, solarAt, solarRemaining, daylightAt};
+    module.exports = {sample, clock, eventState, solarAt, solarRemaining, daylightAt, worldUptime};
     return;
   }
   const main = document.querySelector("[data-calendar-zone]");
@@ -104,10 +110,82 @@
   });
   const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
+  const world = main.querySelector(".world");
+  const field = name => world.querySelector('[data-w="'+name+'"]');
+  const webDate = (at, withTime) => new Date(at * 1000).toLocaleString("pl-PL",
+    {timeZone: zone, dateStyle:"medium", timeStyle: withTime ? "short" : undefined});
+  const rate = value => value == null ? "—" : (value>0 ? "+" : "")+
+    value.toFixed(2).replace(".",",")+" pkt proc./dobę";
+  let worldKey, series = [];
+  function plotWorld() {
+    const svg = world.querySelector("svg");
+    if (!world.querySelector("details").open || !series.length) return;
+    svg.replaceChildren();
+    const width = svg.clientWidth;
+    const add = (tag, attrs, text) => {
+      const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
+      for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+      if (text) el.textContent = text;
+      svg.appendChild(el);
+    };
+    const values = series.map(p => p.percent);
+    const lo = Math.max(0, Math.min(...values)-2), hi = Math.min(100, Math.max(...values)+2);
+    const span = series[series.length-1].at-series[0].at;
+    const x = p => span ? 44+(p.at-series[0].at)/span*(width-52) : width/2;
+    const y = pct => 116-104*(pct-lo)/(hi-lo);
+    for (const n of [lo,Math.round((hi+lo)/2),hi]) {
+      add("line",{x1:40,x2:width,y1:y(n),y2:y(n)});
+      add("text",{x:0,y:y(n)+4},n+"%");
+    }
+    add("path",{d:series.map((p,i)=>(i?"L":"M")+x(p)+" "+y(p.percent)).join(" ")});
+    for (const p of series) add("circle",{cx:x(p),cy:y(p.percent),r:series.length<30?3:1.6,fill:"var(--magic)"});
+  }
+  if (world) {
+    world.querySelector("details").addEventListener("toggle",plotWorld);
+    window.addEventListener("resize",plotWorld);
+  }
+
+  function syncWorld(w) {
+    const key = JSON.stringify(w);
+    if (worldKey === key) return;
+    worldKey = key;
+    field("empty").hidden = !!w.born_at;
+    world.querySelectorAll("[data-world-loaded]").forEach(el => el.hidden = !w.born_at);
+    put(field("value"),w.born_at ? w.percent+"%" : "—");
+    if (!w.born_at) return;
+    world.dataset.level = w.stale ? "stale" : w.percent>=94 ? "high" : w.percent>=90 ? "near" : "";
+    world.querySelector("progress").value = w.percent;
+    put(field("born"),dateTime(w.born_at));
+    put(field("measured"),dateTime(w.measured_at));
+    put(field("rate"),rate(w.rate));
+    put(field("typical"),webDate(w.typical_from,false)+" – "+webDate(w.typical_to,false));
+    put(field("note"),w.note);
+    for (const t of w.targets) {
+      put(world.querySelector('[data-target="'+t.percent+'"]'),t.at ? webDate(t.at,true) : t.label);
+    }
+    put(field("stats"),"Pomiary w cyklu: "+w.count+"  ·  maksimum: "+w.peak+
+      "%  ·  pomiary w obliczeniach: "+w.trend_count+"  ·  okres: "+worldUptime(w.span));
+    series = w.chart || [];
+    put(field("first"),series.length ? dateTime(series[0].at)+" · "+series[0].percent+"%" : "");
+    put(field("last"),series.length>1 ? dateTime(w.measured_at)+" · "+w.percent+"%" : "");
+    plotWorld();
+    const history = w.history || [];
+    field("noHistory").hidden = history.length>0;
+    field("history").hidden = !history.length;
+    const tbody = field("history").querySelector("tbody");
+    tbody.replaceChildren();
+    for (const c of history) {
+      const row = tbody.insertRow();
+      [dateTime(c.born_at),dateTime(c.end_at),dateTime(c.last_at),c.peak+"%",rate(c.rate),c.count]
+        .forEach(value => row.insertCell().textContent = value);
+    }
+  }
+
   function synchronize(v, started, received) {
     const card = cards.get(v.domain);
     if (!card) return;
     card.model = sample(v, started, received);
+    if (world && v.world) syncWorld(v.world);
     const el = card.el;
     put(el.querySelector("[data-sync]"), v.checked_at ?
       "Ostatni pomiar: " + dateTime(v.checked_at) +
@@ -158,6 +236,8 @@
     for (const card of cards.values()) {
       if (!card.model) continue;
       const c = clock(card.model, now), el = card.el;
+      const w = card.model.view.world;
+      if (world && w && w.born_at) put(field("uptime"),worldUptime(c.serverTime-w.born_at));
       put(el.querySelector("[data-clock]"), c.hour);
       put(el.querySelector("[data-date]"), c.date+(card.model.view.date_uncertain ? " (?)" : ""));
       const lockAge=Number(card.model.view.lock_uptime_seconds)||0;

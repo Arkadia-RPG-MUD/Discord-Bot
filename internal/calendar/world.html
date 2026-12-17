@@ -1,0 +1,90 @@
+{{define "worldCSS"}}
+.world{--tone:var(--magic);font-variant-numeric:tabular-nums}
+.world[data-level="high"]{--tone:var(--danger)}
+.world[data-level="near"]{--tone:var(--accent)}
+.world[data-level="stale"]{--tone:var(--muted)}
+.world [hidden]{display:none}
+.world h2,.world h3,.world p{margin:0}
+.world h2{display:flex;align-items:center;gap:10px}
+.world h2::before{content:"";width:20px;height:20px;border-radius:50%;box-shadow:inset 7px -4px 0 var(--tone);transform:rotate(-15deg)}
+.world .world-grid{display:grid;grid-template-columns:1.04fr 1fr;gap:clamp(20px,4vw,60px)}
+.world-grid>div{min-width:0}
+.world .world-value{font-size:2rem;color:var(--tone);letter-spacing:-.03em;line-height:1.2}
+.world .world-meter{height:10px;border-radius:6px;position:relative;background:var(--line);margin:14px 0}
+.world-meter::after{content:"";position:absolute;inset:-3px 5% -3px 94%;border:1px solid var(--accent);border-radius:2px;background:#f2c56e55}
+.world progress{display:block;width:100%;height:100%;appearance:none;border:0;border-radius:6px;overflow:hidden;background:transparent;color:var(--tone)}
+.world progress::-webkit-progress-bar{background:transparent}
+.world progress::-webkit-progress-value{background:var(--tone)}
+.world progress::-moz-progress-bar{background:var(--tone)}
+.world .world-data{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:8px}
+.world .world-data strong{display:block}
+.world small,.world .world-meta{color:var(--muted);font-size:.875rem}
+.world .world-meta{margin-top:7px}
+.world [data-w="note"]{color:var(--accent)}
+.world .thresholds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 8px}
+.world .thresholds>div{border:1px solid var(--line);border-radius:8px;background:#ffffff04;padding:8px 10px}
+.world .thresholds strong{color:var(--accent);font-size:1.1rem}
+.world .thresholds>div:last-child strong{color:var(--muted)}
+.world .thresholds span{display:block;font-size:.92rem;margin-top:3px}
+.world details{border-top:1px solid var(--line);margin-top:16px;padding-top:10px}
+.world summary{cursor:pointer;font-size:.9rem;font-weight:600;width:fit-content}
+.world .world-plot{display:block;width:100%;height:128px;margin-top:12px;overflow:visible}
+.world .world-plot text{fill:var(--muted);font-size:12px}
+.world .world-plot path{stroke:var(--magic);stroke-width:2.5;stroke-linejoin:round;fill:none}
+.world .world-plot line{stroke:var(--line);stroke-dasharray:3 3}
+.world h3{margin-top:12px}
+.world .world-grid h3{margin-top:0}
+@media(max-width:980px){.world .world-grid{grid-template-columns:1fr}}
+@media(max-width:560px){
+ .world .world-data{grid-template-columns:1fr;gap:5px}
+ .world .world-data>div{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:8px;align-items:baseline}
+ .world .thresholds{grid-template-columns:1fr;gap:4px}
+ .world .thresholds>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px}
+ .world .thresholds span{margin:0;text-align:right}
+}
+{{end -}}
+{{define "world"}}
+{{$zone:=.Location}}{{with (index .Views 0).World}}
+<section class="world" aria-labelledby="world-title">
+  <div class="world-grid">
+    <div>
+      <div class="bar">
+        <h2 id="world-title">Ciemność <small>Pamięć LPMud</small></h2>
+        <strong class="world-value" data-w="value">{{if .BornAt}}{{.Percent}}%{{else}}—{{end}}</strong>
+      </div>
+      <p class="world-meta" data-w="empty" {{if .BornAt}}hidden{{end}}>Brak pomiarów. Wpisz <code>system</code> w Mudlecie.</p>
+      <div data-world-loaded {{if not .BornAt}}hidden{{end}}>
+        <div class="world-meter"><progress value="{{.Percent}}" max="100" aria-label="Zajętość pamięci LPMud"></progress></div>
+        <div class="world-data">
+          <div><small>Ostatnia Apokalipsa</small><strong data-w="born">{{date $zone .BornAt}}</strong></div>
+          <div><small>Świat istnieje</small><strong data-w="uptime">{{.MeasuredUptime}}</strong></div>
+          <div><small>Tempo zmian</small><strong data-w="rate">{{.RateLabel}}</strong></div>
+          <div><small>Ostatni pomiar</small><strong data-w="measured">{{date $zone .MeasuredAt}}</strong></div>
+        </div>
+      </div>
+    </div>
+    <div data-world-loaded {{if not .BornAt}}hidden{{end}}>
+      <div class="bar"><h3>Prognoza Ciemności</h3><small>Apokalipsa zwykle przy 94–95%</small></div>
+      <div class="thresholds">{{range .Targets}}
+        <div><strong>{{.Percent}}%</strong>{{if eq .Percent 100}} <small>teoretycznie</small>{{end}}
+          <span data-target="{{.Percent}}">{{if .At}}{{date $zone .At}}{{else}}{{.Label}}{{end}}</span>
+        </div>{{end}}
+      </div>
+      <p class="world-meta" data-w="note">{{.Note}}</p>
+      <p class="world-meta">14–15 dób od restartu · <span data-w="typical">{{date $zone .TypicalFrom}} – {{date $zone .TypicalTo}}</span></p>
+    </div>
+  </div>
+  <details data-world-loaded {{if not .BornAt}}hidden{{end}}>
+    <summary>Pomiary i poprzednie cykle</summary>
+    <p class="world-meta" data-w="stats"></p>
+    <svg class="world-plot" role="img" aria-label="Zmiany zajętości pamięci w bieżącym cyklu"></svg>
+    <div class="bar"><small data-w="first"></small><small data-w="last"></small></div>
+    <p class="world-meta">Prognoza zakłada utrzymanie tempa z ostatnich 72 godzin. Restart może nastąpić wcześniej. Wykres łączy dostępne pomiary.</p>
+    <h3>Poprzednie cykle</h3>
+    <p class="world-meta" data-w="noHistory">Historia pojawi się po kolejnym odrodzeniu świata.</p>
+    <div class="table-wrap" data-w="history" hidden>
+      <table><thead><tr><th>Odrodzenie</th><th>Następny znany restart</th><th>Ostatni pomiar</th><th>Maksimum</th><th>Tempo w cyklu</th><th>Pomiary</th></tr></thead><tbody></tbody></table>
+    </div>
+  </details>
+</section>
+{{end}}{{end -}}

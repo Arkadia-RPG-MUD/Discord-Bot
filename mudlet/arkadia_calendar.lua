@@ -307,6 +307,56 @@ function K.configureClock(wanted,x,y)
     end
   end
 end
+-- Capture only the four lines of a single "system" response. No room,
+-- character data, other conversation or local PC time is sent.
+function K.onSystem(text)
+  if not K.enabled or not connected() then return end
+  local now=getEpoch()
+  local s=text:gsub("Ś","S"):gsub("ś","s"):gsub("ć","c"):gsub("ł","l"):gsub("ń","n"):gsub("ę","e")
+  s=s:match("^%s*(.-)%s*$")
+  local born=s:match("^Swiat odrodzil sie%s*:%s*(.+)$")
+  if born then K.systemBlock={start=now,born=born};return end
+  local b=K.systemBlock
+  if not b then return end
+  K.systemBlock=nil
+  if now<b.start or now-b.start>8 then return end
+  if not b.local_time then
+    b.local_time=s:match("^Lokalny czas%s*:%s*(.+)$")
+    if b.local_time then K.systemBlock=b end
+    return
+  end
+  if not b.uptime then
+    b.uptime=s:match("^Swiat istnieje%s*:%s*(.+)$")
+    if b.uptime then K.systemBlock=b end
+    return
+  end
+  local pct=s:match("^(%d%d?%d?)%%%s+swiata zostalo opanowane przez Ciemnosc%.?$")
+  if not pct or tonumber(pct)>100 then return end
+  local g=K.generation
+  K.systemNext=math.max(now+60,K.systemNext or 0)
+  B.request("calendar","system",{born=b.born,local_time=b.local_time,uptime=b.uptime,darkness=pct},function(v,err,status)
+    if g~=K.generation then return end
+    if err then reportError(err,status,false);return end
+    if type(v)=="table" and v.percent then trace("Ciemnosc: "..v.percent.."% | pomiar na serwerze.") end
+  end)
+end
+local function canMeasure()
+  return K.enabled and K.autoSystem and connected() and gmcp and gmcp.char and gmcp.char.info and gmcp.char.info.name
+end
+local function maybeMeasure(world)
+  if type(world)~="table" or world.due~=true or not canMeasure() or getEpoch()<(K.systemNext or 0) then return end
+  local g=K.generation
+  K.systemNext=getEpoch()+60
+  B.request("calendar","system-claim",{kind="world"},function(reply,err,status)
+    if g~=K.generation or not canMeasure() then return end
+    if err then reportError(err,status,false);return end
+    if type(reply)=="table" and reply.granted==true then
+      K.systemNext=getEpoch()+1800
+      trace("Automatyczny pomiar Ciemnosci.")
+      send("system")
+    end
+  end)
+end
 function K.fetch(d,manual,rows,stats)
   if manual and not domain() then say(skyLabel(localSky())) end
   local g=K.generation
@@ -319,6 +369,7 @@ function K.fetch(d,manual,rows,stats)
         reportError("Nieprawidlowy format kalendarza.",nil,manual);return
       end
       remember(x,sentAt)
+      if not manual then maybeMeasure(x.world) end
       if manual then show(x,rows,stats);return end
       trace(x.domain.." | "..statusLine(x).." | "..(x.daylight_source or "brak danych"))
       K.autoStates=K.autoStates or {}
@@ -420,6 +471,7 @@ function K.start()
   local time=gmcp and gmcp.room and gmcp.room.time
   if K.domain and time then K.daylight=daylightValue(time.daylight) end
   K.trigger=tempRegexTrigger("^Jest w przybli(?:z|ż)eniu .*$",function() K.onDate(line or matches[1]) end)
+  K.systemTrigger=tempRegexTrigger([[^\s*(?:(?:[SŚ]wiat odrodzi[lł] si[eę]|Lokalny czas|[SŚ]wiat istnieje)\s*:.+|\d{1,3}%\s+[sś]wiata zosta[lł]o opanowane przez Ciemno[sś][cć]\.?)\s*$]],function() K.onSystem(line or matches[1]) end)
   K.handlers={
     registerAnonymousEventHandler("gmcp.room.info",K.onRoom),
     registerAnonymousEventHandler("gmcp.room.time",K.onTime),
@@ -444,11 +496,19 @@ function K.stop()
   K.enabled=false;K.generation=K.generation+1
   destroyClock()
   if K.trigger then pcall(killTrigger,K.trigger);K.trigger=nil end
+  if K.systemTrigger then pcall(killTrigger,K.systemTrigger);K.systemTrigger=nil end
+  K.systemBlock=nil;K.systemNext=nil
   if K.pollTimer then pcall(killTimer,K.pollTimer);K.pollTimer=nil end
   for _,id in ipairs(K.handlers or {}) do pcall(killAnonymousEventHandler,id) end
   K.handlers={};K.models={};K.daylight=nil;K.domain=nil;K.awaitTime=nil;K.observedDomain=nil;K.lastView=nil;K.lastStatus=nil;K.autoStates=nil;K.clockOffset=nil;K.clockSampleAt=nil;K.skySentAt=nil;K.lastDateLine=nil;K.lastDateAt=nil
 end
 function K.command(cmd,arg)
+  if cmd=="system" then
+    if (arg or ""):find("%S") then say("Uzyj /kal system lub /kal system auto on|off|status.");return end
+    if not K.enabled or not connected() then say("Zaloguj sie do Arkadii i wlacz /kal on.");return end
+    send("system")
+    return
+  end
   if cmd=="sync" then
     if not connected() then say("Zaloguj sie do Arkadii i wpisz /kal sync.");return end
     if not K.enabled then say("Najpierw wlacz synchronizacje: /kal on.");return end
@@ -462,5 +522,5 @@ function K.command(cmd,arg)
     if d~="ishtar" and d~="imperium" and d~="all" then say("Nieznana domena. Wpisz czas lub /kal ishtar albo /kal imperium.");return end
     K.fetch(d,true,cmd=="list",cmd=="stats");return
   end
-  say("Uzyj /kal, /kal sync, /kal status, /kal stats, /kal zegar, /kal help.")
+  say("Uzyj /kal, /kal sync, /kal system, /kal status, /kal stats, /kal zegar, /kal help.")
 end

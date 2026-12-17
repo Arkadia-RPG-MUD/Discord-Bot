@@ -82,6 +82,8 @@ type Service struct {
  path string
  zone *time.Location
  clocks map[string]Anchor
+ world worldState
+ worldClaimUntil int64
  stats map[string]SyncStats
  table schedule
  sky map[string]skySample
@@ -97,6 +99,7 @@ func Open(path string, zone *time.Location) (*Service,error) {
   for d,a:=range s.clocks {c:=yearSeconds(d);if c==0||a.Phase<0||a.Phase>=c||a.Radius<0||a.Radius>90||a.At<=0||a.Checked<=0||a.DateChecked<=0||a.Checked<a.DateChecked||a.DateAt<0||a.DateAt>a.DateChecked||a.HourAt<0||a.HourAt>a.Checked||a.LockSince<0||a.LockSince>a.EdgeAt||a.ResetAt<0||a.ResetAt>a.Checked||a.PriorEdgeAt<0||a.PriorEdgeAt>a.Checked||a.At>a.Checked||a.Conflict<0||a.EdgeAt<0||a.EdgeAt>a.Checked{return nil,fmt.Errorf("invalid calendar anchor: %s",d)}}
  } else if !os.IsNotExist(e){return nil,e}
  if err:=s.loadSchedule();err!=nil{return nil,err}
+ if err:=s.loadWorld();err!=nil{return nil,err}
  s.loadStats()
  return s,nil
 }
@@ -111,6 +114,7 @@ type Event struct {
  Active bool `json:"active"`
 }
 type View struct {
+ World *WorldView `json:"world,omitempty"`
  Domain string `json:"domain"`
  Status string `json:"status"`
  Date string `json:"date"`
@@ -177,17 +181,35 @@ func (s *Service) view(d string, now int64) View {
 func(s *Service) viewAt(d string, now time.Time) View {
  v:=s.view(d,now.Unix());v.NowMS=now.UnixMilli();return v
 }
-func(s *Service) Views() []View {s.mu.Lock();defer s.mu.Unlock();n:=s.now();return []View{s.viewAt("ishtar",n),s.viewAt("imperium",n)}}
+func (s *Service) Views() []View { return s.views(false) }
+
+func (s *Service) views(details bool, domains ...string) []View {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(domains) == 0 {
+		domains = []string{"ishtar", "imperium"}
+	}
+	n := s.now()
+	views := make([]View, len(domains))
+	for i, d := range domains {
+		views[i] = s.viewAt(d, n)
+	}
+	// One shared LPMud process. Keep the existing array response for Mudlet.
+	views[0].World = s.world.view(n.Unix(), details)
+	return views
+}
 func(s *Service) Execute(_ context.Context,r core.Request)(any,error){
  d:=strings.ToLower(strings.TrimSpace(r.Params["domain"]))
  switch r.Command {
  case "list","status","stats":
   if d==""||d=="all"{return s.Views(),nil}
   if yearSeconds(d)==0{return nil,fmt.Errorf("Nieznana domena. Wybierz ishtar albo imperium.")}
-  s.mu.Lock();defer s.mu.Unlock();return s.viewAt(d,s.now()),nil
- case "observe":
+  return s.views(false,d)[0],nil
+ case "observe","system","system-claim":
   // Only authenticated API clients may supply direct observations, never a Discord command.
   if !strings.HasPrefix(r.Actor,"api/")||len(r.Actor)<=4{return nil,fmt.Errorf("Obserwacje wymagaja autoryzacji Mudleta.")}
+  if r.Command=="system-claim"{return s.claimSystem(),nil}
+  if r.Command=="system"{return s.observeSystem(r.Params)}
   return s.observe(d,r.Actor,r.Params)
  default:return nil,fmt.Errorf("Nieznana komenda kalendarza.")
  }

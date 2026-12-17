@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={debug=false,server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
+local C={debug=false,server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_system_auto=false,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,7 +29,7 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
-    for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
+    for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
     for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do
       if type(d[k])=="number" and d[k]>=-1 and d[k]<=10000 and d[k]==math.floor(d[k]) then C[k]=d[k] end
     end
@@ -45,6 +45,7 @@ local function apply()
   ArkadiaMob.token=B.token
   ArkadiaMob.mapOn=C.mob_map
   B.updater.auto=C.auto_update
+  if ArkadiaCalendar then ArkadiaCalendar.autoSystem=C.calendar_system_auto end
   if ArkadiaCalendar and ArkadiaCalendar.configureClock then ArkadiaCalendar.configureClock(C.calendar_clock,C.calendar_clock_x,C.calendar_clock_y) end
 end
 local function save(nextConfig)
@@ -189,6 +190,16 @@ function B.command(module,command,raw)
     if module=="calendar" then
       if not ArkadiaCalendar then say("Zaktualizuj paczke Mudleta.");return end
       if not allowed then checkAccess(true);say("Sprobuj ponownie po sprawdzeniu dostepu.");return end
+      if command=="system" and (raw or ""):find("%S") then
+        local mode=raw:lower():match("^%s*auto%s+(%a+)%s*$")
+        if mode=="on" or mode=="off" then
+          if not preference("calendar_system_auto",mode=="on") then return end
+          ArkadiaCalendar.autoSystem=C.calendar_system_auto
+          if C.calendar_system_auto and ArkadiaCalendar.enabled then ArkadiaCalendar.fetch(nil,false,false) end
+        elseif mode~="status" then say("Uzyj /kal system lub /kal system auto on|off|status.");return end
+        say("Automatyczny pomiar Ciemnosci: "..(C.calendar_system_auto and "ON" or "OFF")..(C.calendar_enabled and "" or " | /kal off"))
+        return
+      end
       if command=="on" or command=="off" then
         if preference("calendar_enabled",command=="on") then
           if command=="off" then ArkadiaCalendar.stop();say("Synchronizacja kalendarza OFF.")

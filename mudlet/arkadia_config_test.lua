@@ -26,11 +26,11 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
+ if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_system_auto":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_system_auto),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
- for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
  for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
  return d
 end}
@@ -175,6 +175,9 @@ gmcp={room={info={map={domain="Ishtar"}},time={daylight=true}},objects={nums={}}
 fire("sysConnectionEvent");fire("gmcp.objects.nums")
 fire("sysPostHttpDone",posts[#posts].url,{modules={"calendar"}})
 assert(ArkadiaCalendar.enabled and ArkadiaCalendar.clockWanted)
+assert(ArkadiaCalendar.autoSystem==false)
+runAlias(B.shortAliases.calendar,"/kal system auto on")
+assert(ArkadiaCalendar.autoSystem and posts[#posts].data.command=="list")
 runAlias(B.shortAliases.calendar,"/kal zegar off")
 assert(not ArkadiaCalendar.clockWanted and ArkadiaCalendar.enabled)
 runAlias(B.shortAliases.calendar,"/kal zegar pozycja 24 72")
@@ -184,6 +187,11 @@ assert(not ArkadiaCalendar.clockWanted and ArkadiaCalendar.clockX==24 and Arkadi
 gmcp={room={info={map={domain="Ishtar"}},time={daylight=true}},objects={nums={}}}
 fire("sysConnectionEvent");fire("gmcp.objects.nums")
 fire("sysPostHttpDone",posts[#posts].url,{modules={"calendar"}})
+assert(ArkadiaCalendar.autoSystem==true)
+runAlias(B.shortAliases.calendar,"/kal system auto status")
+assert(output[#output]:find("Ciemnosci: ON",1,true))
+runAlias(B.shortAliases.calendar,"/kal system auto off")
+assert(ArkadiaCalendar.autoSystem==false)
 runAlias(B.shortAliases.calendar,"/kal zegar reset")
 runAlias(B.shortAliases.calendar,"/kal zegar on")
 assert(ArkadiaCalendar.clockWanted and ArkadiaCalendar.clockX==-1 and ArkadiaCalendar.clockY==-1)

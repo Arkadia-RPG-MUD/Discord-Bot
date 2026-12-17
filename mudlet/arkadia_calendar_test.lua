@@ -165,3 +165,63 @@ K.stop()
 click()
 assert(#sent==beforeSent+2 and next(timers)==nil)
 print("Restart without domain, single and dual server clocks, date confirmation, click and four colors PASS")
+
+-- Match the four system lines even outside the mapper, independently of GMCP time.
+gmcp={char={info={name="player"}}}
+K.start()
+local before=#sent
+local function receiveWorld(due)
+  local r=requests[#requests]
+  assert(r[2]=="list")
+  r[4]({{domain="ishtar",status="waiting",server_now=epoch,world={due=due}}})
+end
+local function systemLine(s)
+  line=s
+  triggers[K.systemTrigger][2]()
+  line=nil
+end
+local born="Swiat odrodzil sie  : Cz, 10 XII 2026, 09:11:14"
+local localTime="Lokalny czas        : Cz, 17 XII 2026, 13:49:46"
+local uptime="Swiat istnieje      : 7 dni 4 godziny 38 minut 32 sekundy"
+local dark="56% swiata zostalo opanowane przez Ciemnosc."
+receiveWorld(true)
+assert(#sent==before and requests[#requests][2]=="list","default must be passive")
+local original=#requests
+systemLine(born);systemLine(uptime);systemLine(dark)
+systemLine(born);systemLine(localTime);epoch=epoch+9;systemLine(uptime);systemLine(dark)
+systemLine(born);systemLine(localTime);systemLine(uptime);systemLine("101% swiata zostalo opanowane przez Ciemnosc.")
+assert(#requests==original)
+systemLine(born);systemLine(localTime);systemLine(uptime);systemLine(dark);systemLine(dark)
+local last=requests[#requests]
+assert(#requests==original+1 and last[1]=="calendar" and last[2]=="system")
+assert(last[3].born=="Cz, 10 XII 2026, 09:11:14" and last[3].local_time=="Cz, 17 XII 2026, 13:49:46")
+assert(last[3].darkness=="56" and last[3].uptime=="7 dni 4 godziny 38 minut 32 sekundy")
+last[4]({percent=56})
+K.command("system","")
+assert(#sent==before+1 and sent[#sent]=="system")
+systemLine("Świat odrodził się  : Cz, 10 XII 2026, 09:11:14")
+systemLine(localTime);systemLine("Świat istnieje : 7 dni 4 godziny 38 minut 32 sekundy")
+systemLine("100% świata zostało opanowane przez Ciemność.")
+assert(#requests==original+2 and requests[#requests][3].darkness=="100")
+K.autoSystem=true
+epoch=epoch+1800
+K.fetch(nil,false,false);receiveWorld(false)
+assert(requests[#requests][2]=="list")
+K.fetch(nil,false,false);receiveWorld(true)
+assert(requests[#requests][2]=="system-claim")
+requests[#requests][4]({granted=false})
+assert(#sent==before+1)
+epoch=epoch+61
+K.fetch(nil,false,false);receiveWorld(true)
+requests[#requests][4]({granted=true})
+assert(#sent==before+2 and sent[#sent]=="system")
+epoch=epoch+61
+K.fetch(nil,false,false);receiveWorld(true)
+assert(requests[#requests][2]=="list","do not keep sending if a reply is missing")
+epoch=epoch+1800
+K.fetch(nil,false,false);receiveWorld(true)
+assert(requests[#requests][2]=="system-claim")
+K.stop()
+requests[#requests][4]({granted=true})
+assert(#sent==before+2 and not K.systemBlock and next(triggers)==nil and next(timers)==nil)
+print("Calendar system: passive and manual input, invalid sequences, Polish text, shared measurement lease and stop PASS")

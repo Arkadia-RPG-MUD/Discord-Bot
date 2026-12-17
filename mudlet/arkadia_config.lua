@@ -19,7 +19,7 @@ local function validServer(s)
 end
 local function validToken(s) return type(s)=="string" and #s==64 and s:match("^[a-f0-9]+$")~=nil end
 local function say(s) echo("\n[bot] "..s.."\n") end
-local C={debug=false,server="",token="",mob_enabled=true,mob_map=true,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_system_auto=false,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
+local C={debug=false,server="",token="",mob_enabled=true,mob_map=true,mob_delay_ms=500,radar_enabled=false,auto_update=true,calendar_enabled=true,calendar_system_auto=false,calendar_clock=true,calendar_clock_x=-1,calendar_clock_y=-1}
 local function copyConfig()
   local n={};for k,v in pairs(C) do n[k]=v end;return n
 end
@@ -29,6 +29,8 @@ if f then
   local ok,d=pcall(yajl.to_value,raw)
   if ok and type(d)=="table" then
     C.server=validServer(d.server) or "";C.token=(C.server~="" and validToken(d.token)) and d.token or ""
+    local ms=d.mob_delay_ms
+    if type(ms)=="number" and ms>=0 and ms<=5000 and ms%1==0 then C.mob_delay_ms=ms end
     for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do if type(d[k])=="boolean" then C[k]=d[k] end end
     for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do
       if type(d[k])=="number" and d[k]>=-1 and d[k]<=10000 and d[k]==math.floor(d[k]) then C[k]=d[k] end
@@ -44,6 +46,7 @@ local function apply()
   ArkadiaMob.url=C.server~="" and C.server.."/api/v1/mob" or ""
   ArkadiaMob.token=B.token
   ArkadiaMob.mapOn=C.mob_map
+  ArkadiaMob.setDelay(C.mob_delay_ms)
   B.updater.auto=C.auto_update
   if ArkadiaCalendar then ArkadiaCalendar.autoSystem=C.calendar_system_auto end
   if ArkadiaCalendar and ArkadiaCalendar.configureClock then ArkadiaCalendar.configureClock(C.calendar_clock,C.calendar_clock_x,C.calendar_clock_y) end
@@ -229,12 +232,25 @@ function B.command(module,command,raw)
       end
       return ArkadiaCalendar.command(command,raw)
     end
+    if module=="mob" and command=="delay" then
+      local arg=(raw or ""):match("^%s*(.-)%s*$")
+      if arg~="" then
+        local ms=arg:match("^%d+$") and tonumber(arg)
+        if not ms or ms>5000 then say("Uzyj /mob delay [0-5000]. Podaj calkowita liczbe milisekund.");return end
+        if ms~=C.mob_delay_ms then
+          if not preference("mob_delay_ms",ms) then return end
+          ArkadiaMob.setDelay(ms)
+        end
+      end
+      say("Potwierdzenie moba: "..C.mob_delay_ms.." ms"..(C.mob_delay_ms==0 and " (wylaczone)" or "")..". /mob delay [0-5000]")
+      return
+    end
     if (module=="map" or module=="mob") and (command=="on" or command=="off" or command=="status" or (module=="mob" and command=="map")) then
       local field=module=="map" and "radar_enabled" or "mob_enabled"
       local obj=module=="map" and ArkadiaRadar or ArkadiaMob
       if command=="status" then
         say((module=="map" and "Radar" or "Tracker")..(obj.enabled and " wlaczony" or " wylaczony").." | Auto-start: "..(C[field] and "ON" or "OFF"))
-        if module=="mob" then say("Podswietlanie mapy: "..(C.mob_map and "ON" or "OFF")) elseif obj.enabled then say("Lokacja: "..tostring(obj.lastRoom or "nieznana")) end
+        if module=="mob" then say("Podswietlanie mapy: "..(C.mob_map and "ON" or "OFF").." | Potwierdzenie: "..C.mob_delay_ms.." ms | /mob stats") elseif obj.enabled then say("Lokacja: "..tostring(obj.lastRoom or "nieznana")) end
         return
       end
       if command=="map" then
@@ -364,7 +380,7 @@ end)
 B.shortAliases.mob=tempAlias("^/mob(?:\\s+(.*))?$",function()
   local raw=(matches[2] or ""):match("^%s*(.-)%s*$")
   local cmd,args=raw:match("^(%S+)%s*(.*)$")
-  local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true,status=true}
+  local commands={on=true,off=true,list=true,sync=true,map=true,reset=true,import=true,help=true,status=true,delay=true,stats=true}
   if cmd and commands[cmd] then B.command("mob",cmd,args)
   else B.command("mob","list",raw) end
 end)

@@ -1,6 +1,28 @@
-# Arkadia Bot — framework gildii v0.10.15
+# Arkadia Bot — framework gildii v0.10.16
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.16 — Potwierdzanie nowych lokacji mobów
+
+Domyślnie po wykryciu moba Mudlet czeka **500 ms**. Do wspólnego katalogu zgłasza lokację dopiero wtedy, gdy po tym czasie otrzyma świeżą listę GMCP z tym samym numerem obiektu i nadal pasuje jego rodzaj. Każde wyjście z pokoju przerywa sprawdzanie, również gdy zaraz wrócisz. Mob, który bez przerwy podąża za postacią, nie tworzy kolejnych wpisów na trasie.
+
+| Polecenie | Działanie |
+| --- | --- |
+| `/mob delay` | Pokazuje ustawione opóźnienie. |
+| `/mob delay 750` | Ustawia 750 ms. Dozwolone są liczby całkowite od 0 do 5000. |
+| `/mob delay 0` | Wyłącza dodatkowe potwierdzanie. Działa szybki zapis z v0.10.15. |
+| `/mob delay 500` | Przywraca domyślny czas. |
+| `/mob status` | Pokazuje stan trackera, mapy i opóźnienie. |
+| `/mob stats` | Pokazuje wykrycia, potwierdzenia, pominięcia i liczbę zapytań GMCP od uruchomienia trackera. |
+
+Działają również pełne polecenia `/bot mob delay` i `/bot mob stats`. Ustawienie `mob_delay_ms` pozostaje w profilu Mudleta. Zmiana wartości anuluje oczekujące sprawdzenia. Włącz `/bot debug on`, aby zobaczyć przyczyny pominięć. Po sprawdzeniu trasy użyj `/bot debug off`.
+
+- **Nowe lokacje.** Czas biegnie od rozpoznania danego obiektu. Kolejne komunikaty o tym samym mobie nie zerują odliczania. Tracker korzysta z nowej listy `gmcp.objects.nums` odebranej po upływie ustawionego czasu. Jeśli jeszcze jej nie ma, prosi Arkadię o `objects.nums` i czeka na odpowiedź maksymalnie 1,5 s. Brak odpowiedzi oznacza pominięcie obserwacji. Pomiar czasu i sam odczyt pamięci Mudleta nie potwierdzają obecności moba.
+- **Wydajność.** Wszystkie moby w pokoju współdzielą jeden timer weryfikacji. Tracker łączy zapytania i zachowuje odstęp co najmniej 250 ms między nimi. Bez oczekujących wykryć nie odpytuje gry. Synchronizacja katalogu działa jak wcześniej. Kilka potwierdzonych mobów jednego rodzaju w tym samym pokoju daje jeden wpis. Podświetlenie nowej lokacji pojawia się po zapisie na serwerze i pobraniu katalogu.
+- **Znane lokacje.** Wizyta jest od razu widoczna lokalnie, także podczas szybkiego przejścia. Tracker wyszukuje ją po ID pokoju, a kolejne zapisy wizyt na dysku łączy w odstępach około sekundy. Przy wyłączeniu, rozłączeniu i zamknięciu profilu zapisuje oczekujące zmiany. Wizyty, numery obiektów GMCP i statystyki sesji pozostają lokalne.
+- **Aktualizacja.** Po publikacji wydania użyj `/bot update now` lub poczekaj na automatyczną aktualizację przy ładowaniu profilu. Tracker współpracuje z serwerem v0.10.15. Aktualizacja serwera dodaje polecenia do pomocy. Wcześniejsze wpisy pozostają w katalogu.
+
+Testy lokalne z symulacją zdarzeń Mudleta uruchomisz z katalogu projektu przez `lua mudlet/arkadia_mob_delay_test.lua` oraz `lua mudlet/arkadia_mob_test.lua`.
 
 ## v0.10.15 — Mob Tracker podczas szybkiego marszu
 

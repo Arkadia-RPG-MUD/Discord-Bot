@@ -29,6 +29,9 @@ gmcp={objects={nums={1}}};ateam={objs={[1]={desc="wielka wiwerna"}}}
 dofile("mudlet/arkadia_bot.lua")
 dofile("mudlet/arkadia_mob.lua")
 local M=ArkadiaMob;M.url="https://example.test/api/v1/mob";M.token=string.rep("a",64)
+-- Exercise the v0.10.15 fast-walk path explicitly. The default verification
+-- mode has its own deterministic event and timer tests.
+assert(M.delayMs==500 and M.setDelay(0))
 M.start();assert(#gets==1)
 handlers.sysGetHttpDone(nil,gets[1],{revision=1,items={{mode="word",pattern="wiwerna",kind="wiwerna"}},next=-1});assert(#gets==2)
 handlers.sysGetHttpDone(nil,gets[2],{revision=1,items={},next=-1})

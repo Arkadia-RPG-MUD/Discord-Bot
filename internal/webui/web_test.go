@@ -182,7 +182,8 @@ func TestRunningVersion(t *testing.T) {
 
 func TestMudletHelpScopes(t *testing.T) {
 	help, ok := mudletHelp("", func(m string) bool { return m == "mob" })
-	if !ok || !strings.Contains(help, "/mob [RODZAJ]") || strings.Contains(help, "Timer") || strings.Contains(help, "Radar") {
+	if !ok || !strings.Contains(help, "/mob [RODZAJ]") || !strings.Contains(help, "/mob delay [ms]") ||
+		!strings.Contains(help, "/bot mob stats") || strings.Contains(help, "Timer") || strings.Contains(help, "Radar") {
 		t.Fatal(help)
 	}
 	if _, ok := mudletHelp("timer", func(string) bool { return false }); ok {

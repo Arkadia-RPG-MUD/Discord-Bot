@@ -62,10 +62,13 @@ ID egzemplarza znajdziesz na WWW lub Discordzie. Pola edycji oddzielaj znakiem |
 /bot mob list [RODZAJ]
 /bot mob sync
 /bot mob map on|off|status
+/bot mob delay [ms] - potwierdzenie GMCP po 0-5000 ms, domyslnie 500. 0 wylacza sprawdzanie.
+/bot mob stats - statystyki sesji trackera
 /bot mob reset - tylko lokalne wizyty
 /bot mob import - import lokalnych wizyt
 /mob [RODZAJ]
-/mob on|off|status|list|sync|map|reset|import|help`},
+/mob delay [ms]
+/mob on|off|status|list|sync|map|stats|reset|import|help`},
 	}
 	target = strings.ToLower(strings.TrimSpace(target))
 	var out []string

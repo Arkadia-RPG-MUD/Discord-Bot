@@ -8,7 +8,10 @@ function killAlias(i) aliases[i]=nil end
 function registerAnonymousEventHandler(name,fn) nextID=nextID+1;events[nextID]={name,fn};return nextID end
 function killAnonymousEventHandler(i) events[i]=nil end
 function getConnectionInfo() return 'game',23,true end
-function getEpoch() return 1700000000 end
+local epoch=1700000000
+function getEpoch() return epoch end
+local probes=0
+function sendGMCP(name) assert(name=='objects.nums');probes=probes+1 end
 function getPlayerRoom() return 42 end
 function tempTimer(_,fn) nextID=nextID+1;timers[nextID]=fn;return nextID end
 function killTimer(id) timers[id]=nil end
@@ -26,12 +29,12 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_system_auto":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_system_auto),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
+ if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"mob_delay_ms":%d,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_system_auto":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),d.mob_delay_ms or 500,tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_system_auto),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
  for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
- for _,k in ipairs({"calendar_clock_x","calendar_clock_y"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
+ for _,k in ipairs({"calendar_clock_x","calendar_clock_y","mob_delay_ms"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
  return d
 end}
 local function loadPackage()
@@ -136,7 +139,20 @@ local function fire(name,...)
 end
 B.command('config','token',token)
 B.command('mob','map','off')
-loadPackage();assert(not ArkadiaMob.mapOn, 'Explicit map OFF must survive reload')
+assert(ArkadiaMob.delayMs==500)
+runAlias(B.shortAliases.mob,'/mob delay')
+assert(output[#output]:find('500 ms',1,true))
+runAlias(B.configAlias,'/bot mob delay 900')
+loadPackage();assert(ArkadiaMob.delayMs==900)
+for _,bad in ipairs({"-1","5001","20.2","2 ms","abc"}) do
+ runAlias(B.shortAliases.mob,'/mob delay '..bad)
+ assert(ArkadiaMob.delayMs==900 and output[#output]:find("0-5000",1,true))
+end
+runAlias(B.shortAliases.mob,'/mob delay 0')
+loadPackage();assert(ArkadiaMob.delayMs==0)
+runAlias(B.shortAliases.mob,'/mob delay 500')
+loadPackage();assert(ArkadiaMob.delayMs==500)
+assert(not ArkadiaMob.mapOn, 'Explicit map OFF must survive reload')
 amap={curr={id=42}};gmcp={objects={nums={}}}
 fire('sysConnectionEvent')
 local p0,g0=#posts,#gets
@@ -156,10 +172,24 @@ fire('gmcp.objects.nums')
 fire('sysGetHttpDone',gets[#gets],{revision=1,items={{kind="wiwerna",mode="word",pattern="wiwerna"}},next=-1})
 fire('sysGetHttpDone',gets[#gets],{revision=1,items={},next=-1})
 assert(table.concat(output):find('Synchronizacja zakonczona: 0 lokacji, 1 regul.',1,true))
-local scan=assert(ArkadiaMob.scanTimer)
-local runScan=assert(timers[scan]);timers[scan]=nil;runScan()
-assert(#posts==p0+2 and posts[#posts].data.room_id==42 and #ArkadiaMob.queue==0)
-assert(ArkadiaMob.visits["wiwerna:42"] and not ArkadiaMob.visits["wiwerna:43"])
+assert(not ArkadiaMob.verifyTimer and not ArkadiaMob.scanTimer and #posts==p0+1)
+assert(not ArkadiaMob.visits["wiwerna:42"] and not ArkadiaMob.visits["wiwerna:43"])
+ateam.objs[376]={desc="inna wiwerna"}
+gmcp.objects.nums={376}
+fire('gmcp.objects.nums')
+local scan=assert(ArkadiaMob.verifyTimer)
+local runScan=assert(timers[scan]);timers[scan]=nil
+epoch=epoch+0.5;runScan()
+assert(probes==1 and #posts==p0+1 and not ArkadiaMob.visits["wiwerna:43"])
+fire('gmcp_parsing_finished')
+assert(#posts==p0+1)
+fire('gmcp.objects.nums')
+assert(#posts==p0+2 and posts[#posts].data.room_id==43 and #ArkadiaMob.queue==0)
+assert(not ArkadiaMob.visits["wiwerna:42"] and ArkadiaMob.visits["wiwerna:43"])
+runAlias(B.shortAliases.mob,"/mob stats")
+assert(output[#output]:find("zapytania GMCP: 1",1,true))
+runAlias(B.configAlias,"/bot mob status")
+assert(output[#output]:find("500 ms",1,true))
 fire('sysPostHttpDone',posts[#posts].url,{added=0})
 ateam=nil;gmcp.objects.nums={};amap.curr.id=42
 fire("amapNewLocation",42);fire("gmcp.objects.nums")
@@ -176,6 +206,8 @@ B.command('map','off','');B.command('mob','on','');assert(ArkadiaMob.enabled and
 fire('sysDisconnectionEvent');fire('sysConnectionEvent');fire('gmcp.objects.nums')
 local ng=#gets;fire('sysPostHttpDone',posts[#posts].url,{modules={'timer'}})
 assert(not ArkadiaMob.enabled and not ArkadiaRadar.enabled and #gets==ng)
+runAlias(B.shortAliases.mob,"/mob delay 10")
+assert(ArkadiaMob.delayMs==500 and output[#output]:find("Brak dostepu",1,true))
 print('Auto-start, saved ON/OFF/map, reconnect, initial sync and permission gating PASS')
 
 -- Updater preference is separate from network checks, persisted across reloads.

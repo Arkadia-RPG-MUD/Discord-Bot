@@ -31,6 +31,8 @@ type Item struct {
 	Archived  bool       `json:"archived"`
 	Done      bool       `json:"done,omitempty"`
 	Version   int        `json:"version"`
+	// Written atomically with a new item. Existing timers never trigger a backlog.
+	PendingAnnouncement string `json:"pending_announcement,omitempty"`
 }
 
 func (i Item) Expires() time.Time { return i.TakenAt.Add(time.Duration(i.Hours) * time.Hour) }
@@ -57,6 +59,8 @@ type View struct {
 	UseDescription string    `json:"use_description,omitempty"` // compatibility with older Mudlet clients
 	MapURL         string    `json:"map_url,omitempty"`
 	ExpiresLocal   string    `json:"expires_local"`
+
+	AnnouncementTarget string `json:"-"`
 }
 
 func (s *Service) view(i Item, now time.Time) View {
@@ -65,6 +69,9 @@ func (s *Service) view(i Item, now time.Time) View {
 		zone = time.UTC
 	}
 	v := View{Item: i, ExpiresAt: i.Expires(), Status: i.Status(now), RemainingHours: max(0, i.Expires().Sub(now).Hours()), ExpiresLocal: i.Expires().In(zone).Format("2006-01-02 15:04")}
+	// Delivery bookkeeping belongs in the store, not in client JSON.
+	v.AnnouncementTarget = i.PendingAnnouncement
+	v.Item.PendingAnnouncement = ""
 	if v.Status != "active" {
 		v.RemainingHours = 0
 	}
@@ -100,10 +107,15 @@ type Service struct {
 	Catalog *catalog.Catalog
 	Config  Config
 	Now     func() time.Time
+
+	Announcements interface {
+		Target(context.Context, string) string
+		Wake(string)
+	}
 }
 
 func (s *Service) Name() string { return "timer" }
-func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
+func (s *Service) Execute(ctx context.Context, r core.Request) (any, error) {
 	p := r.Params
 	now := s.Now().UTC()
 	switch r.Command {
@@ -208,8 +220,14 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 		}
 		i.UpdatedAt = now
 		i.UpdatedBy = r.Actor
+		if s.Announcements != nil {
+			i.PendingAnnouncement = s.Announcements.Target(ctx, i.Kind)
+		}
 		if e := s.Store.Create(i); e != nil {
 			return nil, e
+		}
+		if i.PendingAnnouncement != "" {
+			s.Announcements.Wake(i.Kind)
 		}
 		return s.view(i, now), nil
 	case "delete", "done":
@@ -226,6 +244,7 @@ func (s *Service) Execute(_ context.Context, r core.Request) (any, error) {
 			}
 			i.Done = done
 			i.Archived = true
+			i.PendingAnnouncement = ""
 			i.RemovedAt = &now
 			i.UpdatedAt = now
 			i.UpdatedBy = r.Actor

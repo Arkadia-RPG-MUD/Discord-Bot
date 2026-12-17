@@ -64,6 +64,10 @@ func TestBoardRefreshAfterCatalogEdit(t *testing.T) {
 	var calls atomic.Int32
 	var last atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodGet {
+			w.Write([]byte(`[{"id":"456"}]`))
+			return
+		}
 		b, _ := io.ReadAll(q.Body)
 		last.Store(string(b))
 		calls.Add(1)

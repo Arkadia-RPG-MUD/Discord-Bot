@@ -30,12 +30,23 @@ func TestBoardSingleMessage(t *testing.T) {
 		if req.Header.Get("Authorization") != "Bot test" {
 			t.Error("missing token")
 		}
+		if req.Method == http.MethodGet {
+			if req.URL.RequestURI() != "/channels/123/messages?limit=1" {
+				t.Error(req.URL.RequestURI())
+			}
+			if missing {
+				w.Write([]byte(`[]`))
+			} else {
+				w.Write([]byte(`[{"id":"456"}]`))
+			}
+			return
+		}
 		var d M
 		if e := json.NewDecoder(req.Body).Decode(&d); e != nil {
 			t.Error(e)
 		}
-		if _, ok := d["flags"]; ok {
-			t.Error("board must be public")
+		if req.Method == "POST" && d["flags"] != float64(4096) || req.Method == "PATCH" && d["flags"] != nil {
+			t.Error("board must be silent and public")
 		}
 		raw, _ := json.Marshal(d)
 		last = string(raw)

@@ -172,7 +172,9 @@ func TestGuildWideCommandsAndOutputRouting(t *testing.T) {
 	}
 	for _, ch := range []string{"general", "board", "reminders"} {
 		out := send(2, "g", ch, "r2", add)
-		if out["type"] != 4 || out["data"].(M)["flags"] != 64 {
+		d := out["data"].(M)
+		if out["type"] != 4 || (ch == "board" && (d["flags"] != nil || d["embeds"] == nil)) ||
+			(ch != "board" && (d["flags"] != 64 || d["embeds"] != nil)) {
 			t.Fatal(out)
 		}
 	}

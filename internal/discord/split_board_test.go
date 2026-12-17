@@ -33,6 +33,14 @@ func TestSplitBoardsAndRoleOnly(t *testing.T) {
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if q.Method == http.MethodGet {
+			if q.URL.Path == "/channels/123/messages" {
+				w.Write([]byte(`[{"id":"456"}]`))
+			} else {
+				w.Write([]byte(`[{"id":"789"}]`))
+			}
+			return
+		}
 		var m M
 		if e := json.NewDecoder(q.Body).Decode(&m); e != nil {
 			t.Error(e)

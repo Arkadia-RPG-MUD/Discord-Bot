@@ -2,8 +2,8 @@
 package discord
 
 import (
-	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/calendar"
+	"arkadia-bot/internal/catalog"
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/timer"
 	"bytes"
@@ -348,6 +348,9 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	if clock {
 		cmd = "status"
 	}
+	if i.Type == 2 && module == "timer" && cmd == "add" {
+		ctx = context.WithValue(ctx, slashChannel{}, i.Channel)
+	}
 	v, e := h.Router.Execute(ctx, core.Request{Module: module, Command: cmd, Params: p, Actor: "discord/" + i.Member.User.ID})
 	if e != nil {
 		return msg(e.Error())
@@ -361,9 +364,13 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	case []calendar.View:
 		return calendarReply(x, clock)
 	case timer.View:
-		// Interaction responses cannot be published in a different channel.
-		// With a shared board, only its worker publishes; legacy public cards
-		// are allowed only when invoked in the configured output channel.
+		if b := h.boardFor(x.Kind); b != nil && cmd == "add" && i.Type == 2 {
+			if i.Channel == b.channel {
+				return h.addedCard(x)
+			}
+			return msg(addedReceipt(x, b.channel))
+		}
+		// Without a board, keep the optional channel-only public card mode.
 		channel := h.Channel
 		if x.Kind == "magic" && h.MagicChannel != "" {
 			channel = h.MagicChannel
@@ -410,7 +417,14 @@ func (h Handler) card(v timer.View, update, public bool) M {
 	if v.Status != "active" {
 		color = 0xc94a52
 	}
-	desc := fmt.Sprintf("%s\n📍 %s\nWyjęto: <t:%d:F>\n⏰ Wygasa: <t:%d:F> (<t:%d:R>)\nWażność: %d h · %s", escape(scope), escape(v.Location), v.TakenAt.Unix(), v.ExpiresAt.Unix(), v.ExpiresAt.Unix(), v.Hours, v.Status)
+	desc := escape(scope)
+	if v.Kind == "key" {
+		desc = keyDescription(v.Description, 800) + "\n" + desc
+	}
+	if v.Location != "" {
+		desc += "\n📍 " + escape(v.Location)
+	}
+	desc += fmt.Sprintf("\nWyjęto: <t:%d:F>\n⏰ Wygasa: <t:%d:F> (<t:%d:R>)\nWażność: %d h", v.TakenAt.Unix(), v.ExpiresAt.Unix(), v.ExpiresAt.Unix(), v.Hours)
 	embed := M{"title": title + v.Name, "description": desc, "color": color, "footer": M{"text": "ID: " + v.ID}}
 	if v.MapURL != "" {
 		embed["url"] = v.MapURL

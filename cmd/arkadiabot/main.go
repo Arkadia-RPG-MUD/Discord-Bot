@@ -110,7 +110,8 @@ func main() {
 	}
 	router := core.New()
 	router.Register(buildinfo.Service{})
-	router.Register(&timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now})
+	timers := &timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now}
+	router.Register(timers)
 	var board, magicBoard, calendarBoard, clockBoard *discord.Board
 	var radarService *radar.Service
 	mux := http.NewServeMux()
@@ -219,7 +220,9 @@ func main() {
 			}
 			log.Printf("Discord boards: keys=%s magic=%s", ch, dc.MagicChannel)
 		}
-		mux.Handle("/discord/interactions", discord.Handler{Board: board, MagicBoard: magicBoard, MagicChannel: dc.MagicChannel, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public})
+		handler := discord.Handler{Board: board, MagicBoard: magicBoard, MagicChannel: dc.MagicChannel, Router: router, PublicKey: ed25519.PublicKey(key), Guild: g, Channel: ch, Roles: roles, Zone: zone, PublicCards: public}
+		handler.ConnectAnnouncements(timers)
+		mux.Handle("/discord/interactions", handler)
 	}
 	var reminders *discord.ReminderWorker
 	if ch := dc.ReminderChannel; ch != "" && env("REMINDER_ENABLED", "true") == "true" {

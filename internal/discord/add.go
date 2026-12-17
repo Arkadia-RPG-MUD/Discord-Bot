@@ -111,14 +111,10 @@ func (h Handler) saveAdded(ctx context.Context, i Interaction, id string) M {
 		return msg(err.Error())
 	}
 	item := v.(timer.View)
-	// Update the private search response; the board worker updates the public board separately.
+	// Close the private picker. The channel stays valid when the board moves.
 	content := fmt.Sprintf("Dodano **%s** · wygasa %s.", md(item.Name), item.ExpiresLocal)
-	board := h.Board
-	if item.Kind == "magic" && h.MagicBoard != nil {
-		board = h.MagicBoard
-	}
-	if board != nil && board.Link() != "" {
-		content += "\n[Otwórz rejestr gildii](" + board.Link() + ")"
+	if board := h.boardFor(item.Kind); board != nil {
+		content = addedReceipt(item, board.channel)
 	}
 	return M{"type": 7, "data": M{"content": content, "components": []M{}, "embeds": []M{}, "allowed_mentions": M{"parse": []string{}}}}
 }

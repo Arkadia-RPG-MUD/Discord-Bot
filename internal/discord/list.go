@@ -36,6 +36,14 @@ func link(name, url string) string {
 	}
 	return md(name)
 }
+
+func keyDescription(description string, limit int) string {
+	if desc := strings.TrimSpace(description); desc != "" {
+		return md(short(desc, limit))
+	}
+	return "🔴 **Brak opisu — uzupełnij w katalogu kluczy (WWW).**"
+}
+
 func (h Handler) list(ctx context.Context, kind string, page int, update bool) M {
 	p := map[string]string{"kind": kind}
 	if kind == "archive" {
@@ -45,7 +53,11 @@ func (h Handler) list(ctx context.Context, kind string, page int, update bool) M
 	if e != nil {
 		return msg(e.Error())
 	}
-	return h.listData(v.([]timer.View), kind, page, update)
+	reply := h.listData(v.([]timer.View), kind, page, update)
+	if b := h.boardFor(kind); update && b != nil && b.kind == kind {
+		reply["data"].(M)["content"] = boardHeading(time.Now())
+	}
+	return reply
 }
 func (h Handler) listData(items []timer.View, kind string, page int, update bool) M {
 	if kind == "" {
@@ -83,11 +95,7 @@ func (h Handler) listData(items []timer.View, kind string, page int, update bool
 		var row strings.Builder
 		fmt.Fprintf(&row, "\n**%s · %s**\n", symbol, link(short(v.Name, 100), v.MapURL))
 		if v.Kind == "key" {
-			if desc := strings.TrimSpace(v.Description); desc != "" {
-				fmt.Fprintf(&row, "%s\n", md(short(desc, 1024)))
-			} else {
-				row.WriteString("🔴 **Brak opisu — uzupełnij w katalogu kluczy (WWW).**\n")
-			}
+			row.WriteString(keyDescription(v.Description, 1024) + "\n")
 		}
 		fmt.Fprintf(&row, "**%.1f h** · Wygasa: %s\n", v.RemainingHours, v.ExpiresLocal)
 		fmt.Fprintf(&row, "Wspólny: %s · Wyjęcie: %s\n", md(short(shared, 80)), md(short(loc, 110)))

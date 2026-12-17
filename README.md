@@ -1,6 +1,18 @@
-# Arkadia Bot — framework gildii v0.10.10
+# Arkadia Bot — framework gildii v0.10.11
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.11 — Discord · klucze i magia
+
+Przy `DISCORD_BOARD_ENABLED=true` „Rejestr gildii” wraca na koniec rozmowy. Co około 5 sekund bot sprawdza ID ostatniej wiadomości osobno na każdym kanale. Po serii wpisów publikuje jedną aktualną tabelę z wyciszonymi powiadomieniami push i zapisuje jej ID, po czym usuwa poprzednią tabelę. Wiadomości graczy i karty dodanych przedmiotów zostają. Jeśli rejestr jest już ostatni, bot edytuje go w miejscu tylko po zmianie danych lub przy odświeżeniu godzinowym.
+
+- Każde nowe dodanie z Discorda, WWW lub Mudleta trafia na kanał kluczy albo magii zgodnie z typem przedmiotu. Jeden skonfigurowany kanał obsługuje oba typy. Karty są widoczne dla wszystkich osób z dostępem do kanału. Bot nie używa do nich `@everyone` ani `@here`. Dostarczanie powiadomień zależy od ustawień odbiorców.
+- Na właściwym kanale odpowiedź na `/bot timer add` jest od razu publiczną kartą. Na innym kanale tylko autor dostaje potwierdzenie z odsyłaczem do właściwego kanału. Po użyciu **Dodaj** bot zamyka prywatne wyniki wyszukiwania i publikuje kartę osobno. Wyszukiwanie, błędy oraz odpowiedź na `/bot timer show` pozostają prywatne. Przyciski modyfikujące dane nadal wymagają dozwolonej roli.
+- Zachowaj `DATA_FILE` oraz pliki stanu rejestrów. Nie trzeba migrować danych ani ponownie rejestrować komend po aktualizacji z v0.10.10. Uruchom nowy backend z dotychczasową konfiguracją. Stare rekordy nie generują kart. Wysyłka oczekujących kart przez REST jest wznawiana dla aktywnych wpisów po restarcie i tylko na pierwotnym kanale. Po błędzie Discorda bot ponawia synchronizację po około minucie.
+- Sprawdź **View Channel**, **Read Message History**, **Send Messages** i **Embed Links** na obu kanałach. Pusta historia może oznaczać brak uprawnień, dlatego bot najpierw sprawdzi istniejący rejestr. Do przesuwania tabeli nie jest potrzebna rola administratora, Manage Messages, Gateway ani Message Content Intent.
+- Po przeniesieniu zmienia się ID tabeli. Dawne linki i ręczne przypięcia tej wiadomości tracą ważność. `/bot timer list` zwraca aktualne odsyłacze. Zegar i kalendarz pozostają na swoich miejscach.
+
+**Test po wdrożeniu.** Wyślij dwie wiadomości na kanale kluczy i sprawdź po kilku sekundach, czy pod nimi jest jeden rejestr. Dodaj klucz z tego kanału, a magię przez formularz lub z innego kanału. Drugim kontem sprawdź publiczne karty na odpowiednich kanałach oraz brak dodatkowej karty po odświeżeniu i restarcie.
 
 ## v0.10.10 — daty świąteczne i stabilność LOCK
 
@@ -225,7 +237,7 @@ DISCORD_BOARD_ENABLED=true
 # DISCORD_SETTINGS_FILE=data/discord-settings.json
 ```
 
-Przy dwóch kanałach publikujemy osobne rejestry: klucze i magia. Każdy zachowuje jeden identyfikator wiadomości, przyciski i sortowanie, aktualizuje się co godzinę i po zmianie. Polecenia działają na dowolnym kanale skonfigurowanego serwera; `/bot timer list` zwraca prywatne linki do rejestrów. Z jednym kanałem zachowana jest wcześniejsza zbiorcza tabela. `DISCORD_PUBLIC_CARDS` ma znaczenie dla pojedynczych kart tylko w trybie bez rejestru; rejestry zawsze są widoczne dla osób posiadających dostęp do kanału. Publiczne przypomnienia są osobno. Odpowiednie uprawnienia `View Channel`, `Send Messages`, `Embed Links` i na kanale przypomnień `Mention @everyone, @here, and All Roles` muszą być przydzielone w Discordzie.
+Przy dwóch kanałach bot prowadzi osobne rejestry kluczy i magii. Z jednym kanałem wyświetla wspólną tabelę. Od v0.10.11 każdy rejestr wraca na koniec rozmowy i każda nowa karta trafia na właściwy kanał. `DISCORD_PUBLIC_CARDS` dotyczy tylko starszego trybu bez rejestru. Na kanałach rejestrów włącz **View Channel**, **Read Message History**, **Send Messages** i **Embed Links**. Opcjonalny kanał przypomnień o wygasaniu wymaga osobnego uprawnienia do wzmianki `@here`.
 
 Pliki stanu rejestrów: `<DISCORD_BOARD_STATE>.<channel-id>.json`. Pierwszy start przejmuje istniejący Message ID z poprzedniego pliku, jeżeli kanał jest zgodny. Nie usuwamy automatycznie wiadomości z dawnych kanałów; usuń nieaktualne tabele ręcznie, jeśli zmieniono kanał. Stan przypomnień zachowuje historię wysłanych progów także po zmianie kanału.
 
@@ -409,9 +421,11 @@ sudo journalctl -u arkadiabot -n 50 --no-pager
 
 Dla historycznej aktualizacji v0.4 → v0.5 nie trzeba było ponownie rejestrować komend Discord ani podmieniać skryptu Mudlet. Układ wiadomości zmieni się przy pierwszej synchronizacji po restarcie. WWW → Katalog kluczy → Edytuj. Zapis działa natychmiast we wszystkich interfejsach i przeżywa restart; nazwa/typ klucza pozostają niezmienne. Uprawnienie do edycji katalogu ma użytkownik uwierzytelniony przez WEB_USER/WEB_PASSWORD, nie posiadacz API_TOKEN ani roli Discorda. Aktualizacja katalogu nie jest komendą modułu timer. Formularz chroni przed cross-origin POST oraz nadpisaniem równoległej edycji. Nie edytuj jednocześnie pliku ręcznie i przez WWW.
 
-### Jedna wiadomość na Discordzie
+### Rejestr na Discordzie
 
-Worker Go publikuje jedną wiadomość na skonfigurowanym kanale, zapisuje jej ID na dysku i edytuje ją przez Discord REST API: `PATCH /channels/{channel}/messages/{message}`. Sprawdza zmiany aktywnych rekordów co 5 sekund i przelicza pozostałe godziny co godzinę, również po restarcie. Jeśli wiadomość została usunięta (Discord 10008), odtworzy ją przy najbliższej aktualizacji. Zachowuj plik stanu razem z bazą. Utrata pliku stanu może spowodować nową wiadomość; stary rejestr trzeba wtedy usunąć ręcznie. Przy zmianie kanału usuń starą wiadomość i przenieś plik stanu przed restartem. Nie uruchamiaj dwóch instancji. Możesz przypiąć wiadomość ręcznie. Nie potrzebujesz Gateway ani uprawnień Administrator. Wymagane: View Channel, Send Messages, Embed Links, Read Message History; użytkownicy widzą tabelę zgodnie z uprawnieniami kanału. Nawigacja aktywnej tabeli dostępna dla wszystkich widzących kanał, zmiany tylko dla ról `DISCORD_ROLE_IDS`. Lista dzieli się na 5 rekordów na stronę (jedna wiadomość, wspólna strona); aktualizacja automatyczna wraca do pierwszej strony. Discord nie ma tabel Markdown z klikalnymi nazwami, dlatego w embedzie każdy rekord ma czytelny blok z nazwą, czasem, danymi współdzielenia, lokalizacją i ID. Nazwy pozostają klikalne po ustawieniu ID lokacji. Długie pola są skracane, szczegóły pozostają w show/edit. Polecenie list odsyła do wspólnej wiadomości, filtrowane listy i pozostałe odpowiedzi są prywatne. Usuń stare publiczne karty ręcznie.
+Na każdym kanale bot utrzymuje jedną bieżącą tabelę. Od v0.10.11 przenosi ją pod najnowsze wiadomości. Utrata pliku stanu może pozostawić starą kopię na kanale. Zachowuj plik razem z bazą. Uruchamiaj jedną instancję na danym zestawie plików.
+
+Każdy z dostępem do tabeli może przełączać strony. Zmiany wymagają roli z `DISCORD_ROLE_IDS`. Na stronie mieści się do 5 pozycji. Automatyczna aktualizacja wraca do pierwszej strony. Nazwy kluczy z ustawionym ID lokacji otwierają mapę. Pełne dane dłuższych pozycji są dostępne przez `/bot timer show`.
 
 ### Katalog kluczy i lokalizacje
 
@@ -502,7 +516,7 @@ Lista Discorda ma po 5 pozycji na stronie, wybór rekordu do edycji z menu, przy
 
 Przykład: `/bot timer add name:azurowy kościstobiały amulet allies:AL, OS`. Wpisujesz wartości do odpowiednich pól Discorda. Przyciski **Edytuj**, **Odśwież**, **Usuń** dostępne na karcie. W formularzu możesz też zmienić nazwę (na znaną w katalogu tego samego typu) i usunąć sojuszników przez wyczyszczenie pola. Przyciski modyfikują tylko rejestr, nie wysyłają komend do gry.
 
-Gdy `DISCORD_BOARD_ENABLED=true`, jedna wspólna lista jest publiczna w kanale, a pozostałe odpowiedzi prywatne. Gdy board jest wyłączony, `DISCORD_PUBLIC_CARDS=true` pozwala publikować karty w ustawionym kanale. Role i ID serwera kontrolują dostęp do komend i mutacji, niezależnie od kanału. Odczyt wszystkich danych nie jest rozdzielony per sojusznik.
+Gdy `DISCORD_BOARD_ENABLED=true`, wspólna lista i karty dodanych przedmiotów są publiczne w kanale rejestru. Gdy board jest wyłączony, `DISCORD_PUBLIC_CARDS=true` pozwala publikować karty w ustawionym kanale. Role i ID serwera kontrolują dostęp do komend i mutacji, niezależnie od kanału. Odczyt wszystkich danych nie jest rozdzielony per sojusznik.
 
 ## 3. Mudlet
 
@@ -602,7 +616,7 @@ W formularzu WWW region jest listą wyboru: Ishtar lub Imperium. Pusta wartość
 
 Przycisk **Dodaj** jest widoczny na wszystkich stronach aktywnego rejestru (także gdy jest pusty). Nie pojawia się w archiwum. Kliknięcie otwiera formularz wyszukiwania po początku lub fragmencie nazwy klucza/magii, bez rozróżniania wielkości liter i polskich znaków. Puste pole pokazuje do 25 pierwszych dopasowań. Wyniki są prywatne (ephemeral), z listą maksymalnie 25 pozycji i przyciskiem „Szukaj ponownie”. Początki nazw są preferowane; przy większej liczbie wyników trzeba zawęzić zapytanie. Discord nie udostępnia dynamicznego autocomplete dla tekstowego pola modalnego; istniejące `/bot timer add name:` zachowuje autocomplete podczas pisania.
 
-Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Publiczny rejestr aktualizuje dotychczasowy Board Worker, bez tworzenia kolejnej tabeli. Każdy etap podlega autoryzacji serwera i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
+Po wybraniu pozycji otwiera się formularz zawierający nazwę wybranego przedmiotu i cztery opcjonalne pola: data wyjęcia (puste = aktualna), ważność w godzinach (puste = konfiguracja, także indywidualne wyjątki magii), sojusznicy (puste = tylko nasz), lokalizacja wyjęcia. Zapis korzysta z istniejącego Timer Service i aktualizuje prywatną wiadomość z wynikami. Od v0.10.11 na kanale pojawia się publiczna karta i pod nią odświeżony rejestr. Każdy etap podlega autoryzacji serwera i roli. Katalog kluczy nadal można edytować tylko przez WWW. Katalog magii musi być już zaimportowany.
 
 Aktualizacja z v0.6 wymaga wyłącznie przebudowania i restartu Go. Nie wymaga zmian `.env`, migracji danych, ponownej rejestracji slash commands ani podmiany Mudleta. Zachować plik stanu wiadomości Discord i pliki danych. Testy obejmują symulowane interakcje oraz istniejący mechanizm synchronizacji rejestru; test na żywym Discordzie pozostaje do wykonania.
 
@@ -615,7 +629,7 @@ Jeśli katalog zwraca dokładnie jeden wynik (klucz lub magię), bot pokazuje na
 
 `DISCORD_GUILD_ID` i `DISCORD_ROLE_IDS` kontrolują dostęp do `/bot` (w tym autocomplete, przyciski i formularze). Wystarczy jedna z podanych ról. Komendy działają na dowolnym kanale tego serwera, o ile Discord pozwala tam używać komend aplikacji. Inne serwery i DM pozostają niedozwolone. `DISCORD_CHANNEL_ID` określa wyłącznie kanał wspólnego rejestru; `DISCORD_REMINDER_CHANNEL_ID` nadal określa kanał alarmów.
 
-Przy `DISCORD_BOARD_ENABLED=true` odpowiedzi na komendy są prywatne (ephemeral), `/bot timer list` zwraca link do wspólnego rejestru, a Board Worker aktualizuje jedną istniejącą publiczną wiadomość. Alarmy pozostają na dedykowanym kanale. Publiczna nawigacja wspólnego rejestru nadal jest dostępna dla osób widzących tę konkretną wiadomość; modyfikacje wymagają roli. W trybie starszych kart (board wyłączony, `DISCORD_PUBLIC_CARDS=true`) publiczne karty mogą pojawiać się tylko na `DISCORD_CHANNEL_ID`, poza nim odpowiedzi są prywatne. Nie tworzymy dodatkowych publicznych kart na innych kanałach.
+Przy `DISCORD_BOARD_ENABLED=true` komenda `/bot timer list` zwraca prywatny link do bieżącego rejestru. Od v0.10.11 dodanie przedmiotu publikuje kartę na kanale jego rejestru. Alarmy pozostają na dedykowanym kanale. Publiczna nawigacja wspólnego rejestru nadal jest dostępna dla osób widzących tę konkretną wiadomość; modyfikacje wymagają roli. W trybie starszych kart (board wyłączony, `DISCORD_PUBLIC_CARDS=true`) publiczne karty mogą pojawiać się tylko na `DISCORD_CHANNEL_ID`, poza nim odpowiedzi są prywatne. Nie tworzymy dodatkowych publicznych kart na innych kanałach.
 
 Nie zmieniono struktury komend ani formatu konfiguracji. Wystarczy przebudować i zrestartować aplikację. W razie braku komendy na danym kanale sprawdź ustawienia Discorda: Server Settings → Integrations → Arkadia Bot oraz uprawnienie Use Application Commands na kanale.
 

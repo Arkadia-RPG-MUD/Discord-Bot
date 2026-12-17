@@ -35,46 +35,74 @@ func calendarData(views []calendar.View, clock bool) M {
 	return M{"content": "## " + title, "embeds": embeds, "allowed_mentions": M{"parse": []string{}}}
 }
 
-// Discord advances relative timestamps itself, without edits on every tick.
+// Keep the clock and the agenda in their existing board messages. Discord
+// advances relative timestamps itself. Show the real age to minute precision
+// so an unsynchronised game clock does not cause an edit on every poll.
+func worldAge(seconds int64) string {
+	days := seconds / 86400
+	prefix := ""
+	if days == 1 {
+		prefix = "1 dzień "
+	} else if days > 1 {
+		prefix = fmt.Sprintf("%d dni ", days)
+	}
+	return fmt.Sprintf("%s%d godz. %02d min", prefix, seconds/3600%24, seconds/60%60)
+}
+
 func worldEmbed(w *calendar.WorldView) M {
 	if w.BornAt == 0 {
 		return M{"title": "🌘  Ciemność", "color": 0x788496, "description": "Brak pomiarów. W Mudlecie wpisz `system`."}
 	}
-	color := 0xA08DE9
+	color := 0xAD94EC
+	icon := "🌘"
 	switch {
 	case w.Stale:
 		color = 0x788496
 	case w.Percent >= 94:
-		color = 0xE66B64
+		icon, color = "🌑", 0xED7974
 	case w.Percent >= 90:
 		color = 0xE5A94F
 	}
-	lines := []string{
-		fmt.Sprintf("Ostatnia Apokalipsa   **<t:%d:f>**   ·   <t:%d:R>", w.BornAt, w.BornAt),
-		fmt.Sprintf("Wiek świata   **%s**   ·   pomiar <t:%d:R>", w.MeasuredUptime(), w.MeasuredAt),
-		fmt.Sprintf("Zajętość pamięci LPMud   ·   maksimum **%d%%**", w.Peak),
+	description := fmt.Sprintf("Ostatnia Apokalipsa  <t:%d:f>  ·  <t:%d:R>\nŚwiat istnieje **%s**", w.BornAt, w.BornAt, worldAge(w.UptimeSeconds))
+	description += fmt.Sprintf("\nPomiar <t:%d:R>", w.MeasuredAt)
+	if w.Peak > w.Percent {
+		description += fmt.Sprintf("  ·  maksimum **%d%%**", w.Peak)
 	}
 	if w.Rate != nil {
-		lines = append(lines, fmt.Sprintf("Tempo **%s**   ·   próbki **%d**   ·   okres %d h %02d min", w.RateLabel(), w.TrendCount, w.Span/3600, w.Span/60%60))
+		description += "  ·  **" + w.RateLabel() + "**"
 	}
-	lines = append(lines, "", "**Prognoza**   ·   Apokalipsa zwykle przy 94–95%")
-	if w.Note != "" {
-		lines = append(lines, w.Note)
-	}
+	card := M{"title": fmt.Sprintf("%s  Ciemność opanowała %d%% świata", icon, w.Percent), "color": color, "description": description}
+	var lines []string
+	var full string
 	for _, target := range w.Targets {
 		text := target.Label
 		if target.At > 0 {
-			text = fmt.Sprintf("<t:%d:f>   ·   <t:%d:R>", target.At, target.At)
-		} else if w.Note != "" && target.Percent > w.Percent {
+			text = fmt.Sprintf("<t:%d:f>  ·  <t:%d:R>", target.At, target.At)
+		} else if !w.Estimated && w.Note != "" && target.Percent > w.Percent {
 			continue
 		}
 		if target.Percent == 100 {
-			text += " (teoretycznie)"
+			full = text
+			continue
 		}
-		lines = append(lines, fmt.Sprintf("**%d%%**   %s", target.Percent, text))
+		lines = append(lines, fmt.Sprintf("**%d%%**  %s", target.Percent, text))
 	}
-	lines = append(lines, fmt.Sprintf("Typowe 14–15 dób od restartu   ·   <t:%d:d> – <t:%d:d>", w.TypicalFrom, w.TypicalTo))
-	return M{"title": fmt.Sprintf("🌘  Ciemność   ·   %d%%", w.Percent), "color": color, "description": strings.Join(lines, "\n")}
+	if w.Note != "" {
+		lines = append(lines, w.Note)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "Oczekiwanie na pomiar.")
+	}
+	fields := []M{{"name": "⏳  Apokalipsa · zwykle przy 94–95%", "value": strings.Join(lines, "\n")}}
+	if full != "" {
+		fields = append(fields, M{"name": "100% · teoretycznie", "value": full, "inline": true})
+	}
+	fields = append(fields, M{"name": "14–15 dni od odrodzenia", "value": fmt.Sprintf("<t:%d:d> – <t:%d:d>", w.TypicalFrom, w.TypicalTo), "inline": true})
+	card["fields"] = fields
+	if w.Rate != nil && !w.Estimated && !w.Stale {
+		card["footer"] = M{"text": fmt.Sprintf("Trend z pomiarów  •  %d próbek  •  %d godz. %02d min", w.TrendCount, w.Span/3600, w.Span/60%60)}
+	}
+	return card
 }
 
 func calendarReply(views []calendar.View, clock bool) M {
@@ -128,17 +156,6 @@ func clockEmbed(name string, v calendar.View) M {
 		description = append(description, "Brak synchronizacji. W Mudlecie wpisz `/kal sync`.")
 		return M{"title": title, "description": strings.Join(description, "\n"), "color": color}
 	}
-	if s := v.Solar; s != nil {
-		line := func(label string, e calendar.SolarEvent) string {
-			return fmt.Sprintf("%s **%s IG**   ·   <t:%d:T>   ·   <t:%d:R>", label, e.Hour, e.At, e.At)
-		}
-		first, second := line("☀️ Jasno od", s.Light), line("🌙 Ciemno od", s.Dark)
-		if s.Dark.At < s.Light.At {
-			first, second = second, first
-		}
-		description = append(description, "", first, second,
-			fmt.Sprintf("🌅 Wschód %s IG  <t:%d:t>   ·   🌇 Zmierzch %s IG  <t:%d:t>", s.Dawn.Hour, s.Dawn.At, s.Dusk.Hour, s.Dusk.At))
-	}
 	dot := "🟡"
 	switch v.Status {
 	case "locked":
@@ -167,8 +184,22 @@ func clockEmbed(name string, v calendar.View) M {
 	case "stale":
 		status += "\nOdśwież czas w Mudlecie przez `/kal sync`."
 	}
-	description = append(description, "", status)
-	return M{"title": title, "color": color, "description": strings.Join(description, "\n")}
+	description = append(description, status)
+	card := M{"title": title, "color": color, "description": strings.Join(description, "\n")}
+	if s := v.Solar; s != nil {
+		transition := func(name, phase string, at, edge calendar.SolarEvent) M {
+			return M{"name": fmt.Sprintf("%s %s IG", name, at.Hour),
+				"value":  fmt.Sprintf("**<t:%d:T>**  ·  <t:%d:R>\n%s %s IG  ·  <t:%d:t>", at.At, at.At, phase, edge.Hour, edge.At),
+				"inline": true}
+		}
+		first := transition("☀️ Jasno od", "Wschód", s.Light, s.Dawn)
+		second := transition("🌙 Ciemno od", "Zmierzch", s.Dark, s.Dusk)
+		if s.Dark.At < s.Light.At {
+			first, second = second, first
+		}
+		card["fields"] = []M{first, second}
+	}
+	return card
 }
 
 var eventPolish = strings.NewReplacer(
@@ -179,11 +210,11 @@ var eventPolish = strings.NewReplacer(
 )
 
 func agendaEmbed(name string, v calendar.View, single bool) M {
-	color := 0x29B89B
+	icon, color := "🌿", 0x48BAA3
 	if v.Domain == "imperium" {
-		color = 0xE5A94F
+		icon, color = "🏰", 0xE5A94F
 	}
-	card := M{"title": name, "color": color}
+	card := M{"title": icon + "  " + name, "color": color}
 	if v.Checked == 0 {
 		card["description"] = "Terminy pojawią się po synchronizacji czasu."
 		card["color"] = 0x788496
@@ -210,7 +241,14 @@ func agendaEmbed(name string, v calendar.View, single bool) M {
 			icon = "🟢"
 			when = fmt.Sprintf("**Trwa** do <t:%d:f>  ·  koniec <t:%d:R>", e.End, e.End)
 		}
-		row := fmt.Sprintf("%s  **%s**  ·  %s IG\n%s", icon, label, e.Date, when)
+		date := ""
+		if e.Date != "" {
+			date = "  ·  " + e.Date + " IG"
+		}
+		row := fmt.Sprintf("%s  **%s**%s\n%s", icon, label, date, when)
+		if i == 0 && !e.Active {
+			row = "**Najbliższe**  ·  " + row
+		}
 		// Include separators in a per-domain budget, even for astral emoji.
 		size := len(utf16.Encode([]rune(row))) + 2
 		if used+size > 2800 {
@@ -222,6 +260,9 @@ func agendaEmbed(name string, v calendar.View, single bool) M {
 	if len(rows) == 0 {
 		rows = append(rows, "Brak nadchodzących wydarzeń.")
 	}
-	card["description"] = strings.Join(rows, "\n\n")
+	card["description"] = rows[0]
+	if len(rows) > 1 {
+		card["description"] = rows[0] + "\n\n" + strings.Join(rows[1:], "\n")
+	}
 	return card
 }

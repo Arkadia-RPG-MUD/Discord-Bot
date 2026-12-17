@@ -59,12 +59,12 @@ func TestSystemExampleAndWeb(t *testing.T) {
 	}
 	w := recordWorld(t, s, exampleSystem())
 	born := time.Date(2026, 12, 10, 9, 11, 14, 0, s.zone)
-	if w.BornAt != born.Unix() || w.MeasuredAt != now.Unix() || w.Percent != 56 || w.Peak != 56 || w.Count != 1 || w.Rate != nil || w.Due || w.TypicalFrom != born.Add(14*24*time.Hour).Unix() || w.TypicalTo != born.Add(15*24*time.Hour).Unix() {
+	if w.BornAt != born.Unix() || w.MeasuredAt != now.Unix() || w.Percent != 56 || w.Peak != 56 || w.Count != 1 || !w.Estimated || w.Rate == nil || math.Abs(*w.Rate-51.*86400/621512) > 1e-8 || w.Due || w.TypicalFrom != born.Add(14*24*time.Hour).Unix() || w.TypicalTo != born.Add(15*24*time.Hour).Unix() {
 		t.Fatal(w)
 	}
-	for _, target := range w.Targets {
-		if target.At != 0 {
-			t.Fatal("fabricated forecast", target)
+	for i, target := range w.Targets {
+		if target.At != []int64{1797974873, 1797987060, 1798047992}[i] {
+			t.Fatal("incorrect estimate with 5% initial darkness", target)
 		}
 	}
 	if len(s.clocks) != 0 {
@@ -158,7 +158,7 @@ func TestWorldRegressionAndProjection(t *testing.T) {
 	for _, test := range []struct {
 		prev, latest int
 		hours        int
-	}{{60, 56, 6}, {56, 56, 6}, {54, 56, 5}} {
+	}{{60, 56, 6}, {56, 56, 6}} {
 		w.Points = []worldPoint{{At: base - int64(test.hours*3600), Percent: test.prev}, {At: base, Percent: test.latest}}
 		if got := w.view(base, false); got.Note == "" || got.Targets[0].At != 0 {
 			t.Fatal(got)
@@ -186,7 +186,7 @@ func TestSystemNewCycleAndRollback(t *testing.T) {
 	*now = now.Add(10 * time.Second)
 	restart := map[string]string{"born": "Cz, 17 XII 2026, 19:49:52", "local_time": "Cz, 17 XII 2026, 19:49:56", "uptime": "4 sekundy", "darkness": "9"}
 	w := recordWorld(t, s, restart)
-	if w.Count != 1 || w.Rate != nil || w.Peak != 9 || w.BornAt != now.Unix()-4 {
+	if w.Count != 1 || !w.Estimated || w.Peak != 9 || w.BornAt != now.Unix()-4 || w.UptimeSeconds != 4 {
 		t.Fatal(w)
 	}
 	if late := recordWorld(t, s, p); late.BornAt != w.BornAt {

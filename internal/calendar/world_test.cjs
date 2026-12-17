@@ -54,7 +54,7 @@ async function run() {
   view={...base,world:w};
   await button.events.click();
   assert.equal(error.textContent,"");
-  assert.equal(read("value"),"56%");
+  assert.equal(read("title")+" "+read("value"),"Ciemność opanowała 56% świata");
   assert.equal(world.querySelector("progress").value,56);
   assert.equal(read("rate"),"+8,00 pkt proc./dobę");
   assert.equal(read("uptime"),"7 dni 04:38:32");
@@ -74,7 +74,7 @@ async function run() {
   view={...base,world:{...w,born_at:base.server_now-3,percent:8,history:[],rate:null,chart:[]}};
   await button.events.click();
   assert.equal(read("uptime"),"00:00:03");
-  assert.equal(read("value"),"8%");
+  assert.equal(read("value"),"8% świata");
   assert.equal(field("history").hidden,true);
   assert.equal(read("rate"),"—");
   console.log("Calendar WWW: initial/active/stale samples, forecasts, live counter, history, chart and restart PASS");

@@ -1,0 +1,25 @@
+<div class="world-strip" data-world-strip="{{.Initial}}" role="region" aria-label="Czas i stan świata Arkadii">
+  {{range $i, $clock := .Clocks}}<div class="ws-cell ws-region" data-region="{{$i}}">
+    <span class="ws-label">{{.Name}}</span>
+    <strong class="ws-clock" data-time>{{if .Hour}}{{if .Approx}}≈ {{end}}{{.Hour}}{{else}}--:--{{end}}</strong>
+    <span class="ws-detail" data-date>{{if .Date}}{{.Date}}{{else}}Brak synchronizacji{{end}}</span>
+  </div>{{end}}
+  <div class="ws-cell ws-start">
+    <span class="ws-label">Ostatnia Apokalipsa</span>
+    <strong data-restart>{{if .BornAt}}{{.Restart}}{{else}}—{{end}}</strong>
+    <span class="ws-detail">Świat istnieje <span data-age>{{.Uptime}}</span></span>
+  </div>
+  <div class="ws-cell ws-dark">
+    <span class="ws-label" data-dark-label>{{if .BornAt}}Ciemność opanowała{{else}}Ciemność{{end}}</span>
+    <strong data-darkness>{{if .BornAt}}{{.Darkness}}% świata{{else}}Brak pomiaru{{end}}</strong>
+    <progress max="100" value="{{.Darkness}}" aria-label="Procent świata opanowany przez Ciemność" {{if not .BornAt}}hidden{{end}}></progress>
+    <span class="ws-detail" data-reading>{{if .BornAt}}{{if .Stale}}Nieaktualny pomiar{{else}}Pomiar{{end}} {{.Reading}}{{end}}</span>
+  </div>
+  <div class="ws-cell ws-forecast">
+    <span class="ws-label">Przewidywana Apokalipsa</span>
+    <strong data-window>{{.Window}}</strong>
+    <span class="ws-detail" data-basis>{{.Basis}}</span>
+  </div>
+  <span class="ws-offline" role="status" hidden>Brak połączenia. Wyświetlam ostatnie dane.</span>
+</div>
+<script src="/ui/world.js" defer></script>

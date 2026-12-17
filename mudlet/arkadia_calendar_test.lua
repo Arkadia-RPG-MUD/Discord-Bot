@@ -203,6 +203,8 @@ systemLine("Świat odrodził się  : Cz, 10 XII 2026, 09:11:14")
 systemLine(localTime);systemLine("Świat istnieje : 7 dni 4 godziny 38 minut 32 sekundy")
 systemLine("100% świata zostało opanowane przez Ciemność.")
 assert(#requests==original+2 and requests[#requests][3].darkness=="100")
+systemLine(born);systemLine(localTime);systemLine(dark)
+assert(#requests==original+3 and requests[#requests][3].uptime==nil and requests[#requests][3].darkness=="56")
 K.autoSystem=true
 epoch=epoch+1800
 K.fetch(nil,false,false);receiveWorld(false)

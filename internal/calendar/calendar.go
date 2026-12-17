@@ -145,7 +145,9 @@ type View struct {
  Note string `json:"note,omitempty"`
 }
 func remaining(sec int64) string {if sec<=0{return "teraz"};m:=(sec+59)/60;if m>=1440{return fmt.Sprintf("%dd %dh %02dm",m/1440,m%1440/60,m%60)};return fmt.Sprintf("%dh %02dm",m/60,m%60)}
-func (s *Service) view(d string, now int64) View {
+// Clock-only view avoids calculating holidays and a full year of solar
+// schedules on every request for the public header.
+func (s *Service) clockView(d string, now int64) View {
  v:=View{Domain:d,Status:"waiting",Now:now,NowMS:now*1000,Cycle:yearSeconds(d),Periods:calendars[d],Stats:s.stats[d],Events:[]Event{}}
  if sky:=s.sky[d];sky.At>0&&now>=sky.At&&now-sky.At<=skyTTL{v.Daylight=sky.Daylight;v.DaylightSource="gmcp";v.DaylightAt=sky.At}
  a,ok:=s.clocks[d];if !ok{v.Note="Brak kotwicy. W grze wpisz czas.";return v}
@@ -167,6 +169,12 @@ func (s *Service) view(d string, now int64) View {
  v.Season=season(d,day)
  if v.Daylight==""{v.DaylightSource="forecast"}
  v.Daylight,v.Part=s.forecast(d,day,int(minute/60),v.Daylight)
+ return v
+}
+func (s *Service) view(d string, now int64) View {
+ v:=s.clockView(d,now)
+ if v.Checked==0{return v}
+ cycle,phase:=v.Cycle,v.Phase
  v.Seasons=map[int]string{}
  for i:=1;i<=int(cycle/daySeconds);i++{
   l,r:=s.hours(d,i)

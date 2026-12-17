@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"arkadia-bot/internal/accounts"
+	"arkadia-bot/internal/ui"
 )
 
 const (
@@ -35,33 +36,60 @@ type WorldCycle struct {
 }
 
 type worldState struct {
+	Initial *float64     `json:"initial_percent,omitempty"`
 	BornAt  int64        `json:"born_at"`
 	Peak    int          `json:"peak"`
 	Points  []worldPoint `json:"points"`
 	History []WorldCycle `json:"history,omitempty"`
 }
 
+func (w worldState) initialPercent() float64 {
+	if w.Initial == nil {
+		return 5
+	}
+	return *w.Initial
+}
+
+func (s *Service) setInitialPercent(percent float64) error {
+	if math.IsNaN(percent) || percent < 0 || percent > 100 {
+		return fmt.Errorf("invalid initial darkness")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.world
+	next.Initial = &percent
+	if err := accounts.AtomicJSON(s.path+".world.json", next); err != nil {
+		return err
+	}
+	s.world = next
+	return nil
+}
+
 type WorldTarget struct {
+	Expired bool   `json:"-"`
 	Percent int    `json:"percent"`
 	At      int64  `json:"at,omitempty"`
 	Label   string `json:"label"`
 }
 
 type WorldView struct {
-	BornAt      int64         `json:"born_at"`
-	MeasuredAt  int64         `json:"measured_at"`
-	Percent     int           `json:"percent"`
-	Peak        int           `json:"peak"`
-	Count       int           `json:"count"`
-	TrendCount  int           `json:"trend_count"`
-	Span        int64         `json:"span"`
-	Rate        *float64      `json:"rate,omitempty"`
-	Note        string        `json:"note"`
-	Stale       bool          `json:"stale"`
-	TypicalFrom int64         `json:"typical_from"`
-	TypicalTo   int64         `json:"typical_to"`
-	Targets     []WorldTarget `json:"targets"`
-	Due         bool          `json:"due"`
+	// Derived at read time. The observation file only stores the restart and samples.
+	UptimeSeconds int64         `json:"-"`
+	Estimated     bool          `json:"estimated,omitempty"`
+	BornAt        int64         `json:"born_at"`
+	MeasuredAt    int64         `json:"measured_at"`
+	Percent       int           `json:"percent"`
+	Peak          int           `json:"peak"`
+	Count         int           `json:"count"`
+	TrendCount    int           `json:"trend_count"`
+	Span          int64         `json:"span"`
+	Rate          *float64      `json:"rate,omitempty"`
+	Note          string        `json:"note"`
+	Stale         bool          `json:"stale"`
+	TypicalFrom   int64         `json:"typical_from"`
+	TypicalTo     int64         `json:"typical_to"`
+	Targets       []WorldTarget `json:"targets"`
+	Due           bool          `json:"due"`
 	// Only the browser needs the detailed series.
 	Chart   []worldPoint `json:"chart,omitempty"`
 	History []WorldCycle `json:"history,omitempty"`
@@ -78,6 +106,13 @@ func (s *Service) loadWorld() error {
 	var w worldState
 	if err = json.Unmarshal(b, &w); err != nil {
 		return fmt.Errorf("calendar world: %w", err)
+	}
+	if w.initialPercent() < 0 || w.initialPercent() > 100 {
+		return fmt.Errorf("invalid initial darkness")
+	}
+	if w.Initial != nil && w.BornAt == 0 && len(w.Points) == 0 && len(w.History) == 0 && w.Peak == 0 {
+		s.world = w // Settings saved before the very first reading.
+		return nil
 	}
 	if w.BornAt <= 0 || len(w.Points) == 0 || len(w.Points) > maxWorldPoints || w.Peak > 100 || len(w.History) > maxWorldCycles {
 		return fmt.Errorf("invalid calendar world state")
@@ -127,7 +162,7 @@ func (s *Service) observeSystem(params map[string]string) (*WorldView, error) {
 		if born > next.BornAt {
 			cycle := WorldCycle{BornAt: next.BornAt, EndAt: born, LastAt: last.At, Count: len(next.Points), Peak: next.Peak, Rate: worldRate(next.Points)}
 			history := append([]WorldCycle{cycle}, next.History...)
-			next = worldState{History: history[:min(len(history), maxWorldCycles)]}
+			next = worldState{Initial: next.Initial, History: history[:min(len(history), maxWorldCycles)]}
 		}
 	}
 	next.BornAt = born
@@ -181,6 +216,7 @@ func (w worldState) view(now int64, details bool) *WorldView {
 	}
 	last := w.Points[len(w.Points)-1]
 	v.BornAt, v.MeasuredAt, v.Percent = w.BornAt, last.At, last.Percent
+	v.UptimeSeconds = max(0, now-w.BornAt)
 	v.TypicalFrom, v.TypicalTo = w.BornAt+14*realDay, w.BornAt+15*realDay
 	v.Count, v.Peak = len(w.Points), w.Peak
 	recent := w.Points
@@ -190,14 +226,25 @@ func (w worldState) view(now int64, details bool) *WorldView {
 	v.Span, v.TrendCount = last.At-recent[0].At, len(recent)
 	v.Rate = worldRate(recent)
 	v.Stale = now-last.At > 6*3600
+	// The percentage describes the instant of the reading, not the current
+	// page view. Keep this estimate out of the samples and archived statistics.
+	growth := float64(last.Percent) - w.initialPercent()
+	if age := last.At - w.BornAt; v.Rate == nil && age > 0 && growth > 0 && !v.Stale {
+		rate := growth * realDay / float64(age)
+		v.Rate, v.Estimated = &rate, true
+	}
 	project := false
 	switch {
 	case v.Stale:
 		v.Note = "Pomiar starszy niż 6 h. Wpisz system w Mudlecie."
 	case last.Percent == 100:
-		v.Note = "Ostatni odczyt wskazuje pełne wykorzystanie pamięci."
+		v.Note = "Ciemność opanowała cały świat."
 	case v.Rate == nil:
-		v.Note = "Do prognozy potrzeba pomiarów obejmujących co najmniej 6 h z ostatnich 72 h."
+		v.Note = "Brak danych do obliczenia tempa wzrostu Ciemności."
+	case v.Estimated:
+		initial := strings.Replace(fmt.Sprint(w.initialPercent()), ".", ",", 1)
+		v.Note = "Wstępny szacunek od odrodzenia. Przyjęto " + initial + "% Ciemności na początku cyklu."
+		project = true
 	case *v.Rate <= 0 || last.Percent <= recent[0].Percent:
 		v.Note = "Brak wyraźnego wzrostu. Prognoza wstrzymana."
 	default:
@@ -214,6 +261,7 @@ func (w worldState) view(now int64, details bool) *WorldView {
 			eta := last.At + int64(math.Round(float64(percent-last.Percent)*realDay / *v.Rate))
 			switch {
 			case eta <= now:
+				t.Expired = true
 				t.Label = "Potrzebny nowy pomiar"
 			case eta-last.At > 60*realDay:
 				t.Label = "Ponad 60 dni"
@@ -243,19 +291,9 @@ func (v WorldView) RateLabel() string {
 	return strings.Replace(fmt.Sprintf("%+.2f pkt proc./dobę", *v.Rate), ".", ",", 1)
 }
 
-// Keep this stable between readings. The live counter runs in the browser,
-// and Discord can show the age of the restart using a relative timestamp.
-func (v WorldView) MeasuredUptime() string {
+func (v WorldView) Uptime() string {
 	if v.BornAt == 0 {
 		return "—"
 	}
-	s := v.MeasuredAt - v.BornAt
-	prefix := ""
-	switch days := s / realDay; {
-	case days == 1:
-		prefix = "1 dzień "
-	case days > 1:
-		prefix = fmt.Sprintf("%d dni ", days)
-	}
-	return fmt.Sprintf("%s%02d:%02d:%02d", prefix, s/3600%24, s/60%60, s%60)
+	return ui.Elapsed(v.UptimeSeconds)
 }

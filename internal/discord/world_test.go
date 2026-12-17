@@ -14,7 +14,7 @@ func TestWorldInClockOnly(t *testing.T) {
 	rate := 8.0
 	const born = int64(1796890274)
 	v.World = &calendar.WorldView{
-		BornAt: born, MeasuredAt: born + 7*86400 + 4*3600 + 38*60 + 32,
+		BornAt: born, MeasuredAt: born + 7*86400 + 4*3600 + 38*60 + 32, UptimeSeconds: 7*86400 + 5*3600 + 43*60 + 32,
 		TypicalFrom: born + 14*86400, TypicalTo: born + 15*86400,
 		Percent: 56, Peak: 57, Rate: &rate, TrendCount: 12, Span: 21600,
 		Targets: []calendar.WorldTarget{{Percent: 94, At: 1800000040}, {Percent: 95, At: 1800000050}, {Percent: 100, At: 1800000100}},
@@ -25,7 +25,7 @@ func TestWorldInClockOnly(t *testing.T) {
 		t.Fatal("world must be shown once, on the clock")
 	}
 	text := fmt.Sprint(cards[2])
-	for _, want := range []string{"Ciemność", "56%", "Apokalipsa", "7 dni 04:38:32", "57%", "8,00 pkt proc./dobę", "<t:1796890274:R>", "94%", "95%", "100%", "teoretycznie", "<t:1800000040:f>", "<t:1800000050:f>", "<t:1800000100:f>"} {
+	for _, want := range []string{"Ciemność opanowała 56% świata", "Apokalipsa", "7 dni 5 godz. 43 min", "57%", "8,00 pkt proc./dobę", "<t:1796890274:R>", "94%", "95%", "100%", "teoretycznie", "<t:1800000040:f>", "<t:1800000050:f>", "<t:1800000100:f>"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
 		}

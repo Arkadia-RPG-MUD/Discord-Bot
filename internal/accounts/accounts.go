@@ -80,6 +80,7 @@ type Store struct {
 	secure   bool
 	slots    chan struct{}
 	Discord  *DiscordSettingsStore
+	World    func() ui.WorldStatus
 }
 type attempt struct {
 	Count int
@@ -380,8 +381,15 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		w.Header().Set("Cache-Control", "no-store")
+		if s.enabled["calendar"] && s.World != nil {
+			if p == "/ui/world.json" {
+				ui.ServeWorld(w, r, s.World)
+				return
+			}
+			r = ui.WithWorld(r, s.World)
+		}
 		switch p {
-		case "/ui/ui.css", "/ui/ui.js", "/ui/menu.css":
+		case "/ui/ui.css", "/ui/ui.js", "/ui/menu.css", "/ui/world.js":
 			ui.Asset(w, r)
 			return
 		case "/healthz", "/version", "/discord/interactions":

@@ -53,6 +53,7 @@ jobs:
           mkdir -p "$RELEASE_DIR"
           go test ./...
           node internal/ui/ui_test.cjs
+          node internal/ui/world_test.cjs
           node internal/radar/radar_test.cjs
           node internal/calendar/calendar_test.cjs
           node internal/calendar/world_test.cjs

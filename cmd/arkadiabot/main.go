@@ -134,6 +134,7 @@ func main() {
 		cs, err := calendar.Open(env("CALENDAR_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "calendar.json")), zone)
 		if err != nil {log.Fatal(err)}
 		cs.Register(mux); router.Register(cs)
+		accountStore.World = cs.PublicStatus
 		log.Print("Calendar enabled: /calendar")
 		if dc.CalendarChannel != "" && dc.Guild != "" && os.Getenv("DISCORD_BOT_TOKEN") != "" {
 			state := env("CALENDAR_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".calendar-board")

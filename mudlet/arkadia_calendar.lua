@@ -307,7 +307,7 @@ function K.configureClock(wanted,x,y)
     end
   end
 end
--- Capture only the four lines of a single "system" response. No room,
+-- Capture only one "system" response. Uptime is optional. No room,
 -- character data, other conversation or local PC time is sent.
 function K.onSystem(text)
   if not K.enabled or not connected() then return end
@@ -327,8 +327,7 @@ function K.onSystem(text)
   end
   if not b.uptime then
     b.uptime=s:match("^Swiat istnieje%s*:%s*(.+)$")
-    if b.uptime then K.systemBlock=b end
-    return
+    if b.uptime then K.systemBlock=b;return end
   end
   local pct=s:match("^(%d%d?%d?)%%%s+swiata zostalo opanowane przez Ciemnosc%.?$")
   if not pct or tonumber(pct)>100 then return end

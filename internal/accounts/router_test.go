@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"arkadia-bot/internal/ui"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,7 +15,7 @@ func TestWebRouterStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.users["alice"] = User{Name: "alice", Modules: []string{"map","calendar"}}
+	s.users["alice"] = User{Name: "alice", Modules: []string{"map", "calendar"}}
 	s.users["bob"] = User{Name: "bob"}
 	s.users["disabled"] = User{Name: "disabled", Disabled: true}
 	until := time.Now().Add(time.Hour)
@@ -88,5 +89,36 @@ func TestWebRouterStatus(t *testing.T) {
 				t.Fatal("wrong denial body", w.Body)
 			}
 		})
+	}
+}
+
+func TestPublicClocksWithoutModuleAccess(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "accounts.json"), "admin", "admin-password-1234", map[string]bool{"calendar": true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.World = func() ui.WorldStatus {
+		return ui.WorldStatus{Clocks: [2]ui.RegionClock{{Name: "Ishtar"}, {Name: "Imperium"}}, BornAt: 100, NowMS: 200000, Darkness: 33}
+	}
+	s.users["bob"] = User{Name: "bob"}
+	s.sessions[hash("bob")] = loginSession{"bob", "csrf", time.Now().Add(time.Hour)}
+	h := s.Wrap(http.NotFoundHandler())
+	call := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "https://example.test"+path, nil)
+		r.AddCookie(&http.Cookie{Name: "arkadia_session", Value: "bob"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	page := call("/")
+	if body := page.Body.String(); page.Code != 200 || !strings.Contains(body, "33% świata") || strings.Contains(body, "/calendar") || strings.Contains(body, "Kalendarz") {
+		t.Fatal("private menu or missing public summary")
+	}
+	if call("/ui/world.json").Code != 200 || call("/calendar/status").Code != 403 || call("/admin/calendar").Code != 403 {
+		t.Fatal("public summary must not grant module access")
+	}
+	s.enabled["calendar"] = false
+	if strings.Contains(call("/login").Body.String(), "data-world-strip") || call("/ui/world.json").Code != 404 {
+		t.Fatal("disabled calendar data is public")
 	}
 }

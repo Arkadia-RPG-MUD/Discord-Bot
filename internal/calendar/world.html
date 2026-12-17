@@ -49,16 +49,16 @@
   <div class="world-grid">
     <div>
       <div class="bar">
-        <h2 id="world-title">Ciemność <small>Pamięć LPMud</small></h2>
-        <strong class="world-value" data-w="value">{{if .BornAt}}{{.Percent}}%{{else}}—{{end}}</strong>
+        <h2 id="world-title" data-w="title">{{if .BornAt}}Ciemność opanowała{{else}}Ciemność{{end}}</h2>
+        <strong class="world-value" data-w="value">{{if .BornAt}}{{.Percent}}% świata{{else}}—{{end}}</strong>
       </div>
       <p class="world-meta" data-w="empty" {{if .BornAt}}hidden{{end}}>Brak pomiarów. Wpisz <code>system</code> w Mudlecie.</p>
       <div data-world-loaded {{if not .BornAt}}hidden{{end}}>
-        <div class="world-meter"><progress value="{{.Percent}}" max="100" aria-label="Zajętość pamięci LPMud"></progress></div>
+        <div class="world-meter"><progress value="{{.Percent}}" max="100" aria-label="Procent świata opanowany przez Ciemność"></progress></div>
         <div class="world-data">
           <div><small>Ostatnia Apokalipsa</small><strong data-w="born">{{date $zone .BornAt}}</strong></div>
-          <div><small>Świat istnieje</small><strong data-w="uptime">{{.MeasuredUptime}}</strong></div>
-          <div><small>Tempo zmian</small><strong data-w="rate">{{.RateLabel}}</strong></div>
+          <div><small>Świat istnieje</small><strong data-w="uptime">{{.Uptime}}</strong></div>
+          <div><small data-w="rateLabel">{{if .Estimated}}Tempo od odrodzenia · szacunek{{else}}Tempo zmian{{end}}</small><strong data-w="rate">{{.RateLabel}}</strong></div>
           <div><small>Ostatni pomiar</small><strong data-w="measured">{{date $zone .MeasuredAt}}</strong></div>
         </div>
       </div>
@@ -77,9 +77,9 @@
   <details data-world-loaded {{if not .BornAt}}hidden{{end}}>
     <summary>Pomiary i poprzednie cykle</summary>
     <p class="world-meta" data-w="stats"></p>
-    <svg class="world-plot" role="img" aria-label="Zmiany zajętości pamięci w bieżącym cyklu"></svg>
+    <svg class="world-plot" role="img" aria-label="Postępy Ciemności od ostatniej Apokalipsy"></svg>
     <div class="bar"><small data-w="first"></small><small data-w="last"></small></div>
-    <p class="world-meta">Prognoza zakłada utrzymanie tempa z ostatnich 72 godzin. Restart może nastąpić wcześniej. Wykres łączy dostępne pomiary.</p>
+    <p class="world-meta">Wstępny szacunek korzysta z wartości Ciemności po odrodzeniu. Po zebraniu pomiarów obejmujących co najmniej 6 godzin prognoza korzysta z trendu z ostatnich 72 godzin. Apokalipsa może nastąpić wcześniej.</p>
     <h3>Poprzednie cykle</h3>
     <p class="world-meta" data-w="noHistory">Historia pojawi się po kolejnym odrodzeniu świata.</p>
     <div class="table-wrap" data-w="history" hidden>

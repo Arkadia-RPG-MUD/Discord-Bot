@@ -35,6 +35,9 @@ func Asset(w http.ResponseWriter, r *http.Request) {
 	case "/ui/ui.js":
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		b = js
+	case "/ui/world.js":
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		b = worldJS
 	default:
 		http.NotFound(w, r)
 		return

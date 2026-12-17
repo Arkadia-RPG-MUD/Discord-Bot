@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-const frame = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title><link rel="stylesheet" href="/ui/ui.css"><link rel="stylesheet" href="/ui/menu.css"><script src="/ui/ui.js" defer></script></head><body><main>{{.Menu}}<header><div><p class="eyebrow">Arkadia / WKS</p><h1>{{.Title}}</h1></div>{{if not .Menu}}<small>Arkadia Bot {{.Version}}</small>{{end}}</header><p class="notice toast" data-notice role="status" aria-live="polite"></p>{{template "body" .Data}}</main></body></html>`
+const frame = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title><link rel="stylesheet" href="/ui/ui.css"><link rel="stylesheet" href="/ui/menu.css"><script src="/ui/ui.js" defer></script></head><body><main>{{.Menu}}<header><div><p class="eyebrow">Arkadia / WKS</p><h1>{{.Title}}</h1></div>{{if not .SignedIn}}<small>Arkadia Bot {{.Version}}</small>{{end}}</header><p class="notice toast" data-notice role="status" aria-live="polite"></p>{{template "body" .Data}}</main></body></html>`
 
 func (s *Store) render(w http.ResponseWriter, r *http.Request, title, body string, data any) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -15,11 +15,13 @@ func (s *Store) render(w http.ResponseWriter, r *http.Request, title, body strin
 	w.Header().Set("Content-Security-Policy", ui.Policy)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	t := template.Must(template.New("frame").Parse(frame + `{{define "body"}}` + body + `{{end}}`))
+	_, signedIn := Principal(r)
 	_ = t.Execute(w, struct {
 		Title, Version string
 		Menu           template.HTML
 		Data           any
-	}{title, buildinfo.Version(), ui.Menu(r), data})
+		SignedIn       bool
+	}{title, buildinfo.Version(), ui.Menu(r), data, signedIn})
 }
 
 const loginHTML = `<section class="login"><form method="post" action="/login"><div class="fields"><label>Login <input name="username" autocomplete="username" required></label><label>Hasło <input type="password" name="password" autocomplete="current-password" required></label></div><div class="actions"><button class="primary">Zaloguj</button></div></form></section>`

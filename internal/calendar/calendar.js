@@ -151,12 +151,14 @@
     worldKey = key;
     field("empty").hidden = !!w.born_at;
     world.querySelectorAll("[data-world-loaded]").forEach(el => el.hidden = !w.born_at);
-    put(field("value"),w.born_at ? w.percent+"%" : "—");
+    put(field("title"),w.born_at ? "Ciemność opanowała" : "Ciemność");
+    put(field("value"),w.born_at ? w.percent+"% świata" : "—");
     if (!w.born_at) return;
     world.dataset.level = w.stale ? "stale" : w.percent>=94 ? "high" : w.percent>=90 ? "near" : "";
     world.querySelector("progress").value = w.percent;
     put(field("born"),dateTime(w.born_at));
     put(field("measured"),dateTime(w.measured_at));
+    put(field("rateLabel"),w.estimated ? "Tempo od odrodzenia · szacunek" : "Tempo zmian");
     put(field("rate"),rate(w.rate));
     put(field("typical"),webDate(w.typical_from,false)+" – "+webDate(w.typical_to,false));
     put(field("note"),w.note);

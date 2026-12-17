@@ -1,6 +1,18 @@
-# Arkadia Bot — framework gildii v0.10.12
+# Arkadia Bot — framework gildii v0.10.13
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.13 — Publiczne zegary i prognoza Apokalipsy
+
+Po włączeniu Kalendarza wspólny nagłówek WWW pojawia się nad menu i na ekranie logowania. Pokazuje czas Ishtaru i Imperium, ostatnią Apokalipsę, wiek świata, postęp Ciemności i orientacyjny termin kolejnej Apokalipsy. Znak ≈ oznacza czas przybliżony. Terminy rzeczywiste na WWW są wyświetlane w strefie `APP_TZ`, domyślnie Europe/Warsaw.
+
+- **Administracja → Ustawienia kalendarza → Ciemność po odrodzeniu świata** (`/admin/calendar`). Wpisz wartość początkową, np. 4,5 lub 6, i wybierz **Zapisz**. Domyślnie jest to **5%**. Ustawienie dotyczy obu domen. Serwer zapisuje je w `<CALENDAR_FILE>.world.json` także przed pierwszym odczytem. Zachowuje je po restarcie i po kolejnych Apokalipsach. Dane v0.10.12 działają bez migracji.
+- **Pierwszy odczyt.** Przy dodatnim wzroście tempo w punktach procentowych na dobę wynosi `(odczyt % − wartość początkowa %) / czas od odrodzenia do odczytu w dobach`. Termin progu to chwila odczytu powiększona o `(próg − odczyt) / tempo` dób. Wstępny szacunek nie tworzy sztucznych pomiarów. Po zebraniu pomiarów obejmujących co najmniej 6 godzin w ostatnich 72 godzinach serwer przechodzi na regresję z rzeczywistych danych. Zmiana wartości początkowej nie zmienia tego trendu ani historii. Nadal obowiązuje limit świeżości pomiaru wynoszący 6 godzin.
+- **Przykład.** Świat odrodził się 10.12.2026 o 09:11:14. Dnia 17.12.2026 o 13:49:46 Ciemność opanowała 56% świata. Przy 5% po odrodzeniu wstępne tempo wynosi 7,09 pkt proc. na dobę. Próg 94% wypada około 22 grudnia o 22:28, a 95% około 23 grudnia o 01:51. Termin 100% jest teoretyczny. Typowe 14–15 dni od odrodzenia pozostaje osobnym punktem odniesienia.
+- **Wiek świata** jest różnicą między bieżącym czasem serwera a datą odrodzenia. Pole `Swiat istnieje` w odpowiedzi na `system` służy wyłącznie do kontroli spójności i rozstrzygania niejednoznacznych godzin przy zmianie czasu. WWW odlicza sekundy lokalnie, odświeża publiczny nagłówek co 30 sekund i po powrocie do karty. Po rozłączeniu wszystkich klientów zegar nadal działa. Wykrycie nowej Apokalipsy wymaga kolejnej odpowiedzi na `system`.
+- **Prywatność.** Publiczne są tylko dane nagłówka (`GET /ui/world.json`). Szczegółowy Kalendarz, lista świąt, historia, diagnostyka i ustawienia wymagają dotychczasowych uprawnień. Gdy `CALENDAR_ENABLED=false`, nagłówek i publiczne dane są wyłączone.
+- **Discord.** Na kanale kalendarza wiadomość „Zegar Arkadii” grupuje terminy jasności i ciemności. Osobna karta pokazuje postęp Ciemności, wiek świata z dokładnością do minuty i prognozy. W „Kalendarzu świąt” wyróżnione są wydarzenia trwające i najbliższe. Obie wiadomości aktualizują się na miejscu.
+- **Aktualizacja.** Uruchom nowy backend z dotychczasową konfiguracją. Po publikacji paczki Mudleta użyj `/bot update now` lub uruchom profil z włączonymi aktualizacjami. Wpisz `system` lub `/kal system`. Opcjonalne automatyczne pomiary włączysz przez `/kal system auto on`. Rejestracja poleceń Discorda pozostaje bez zmian.
 
 ## v0.10.12 — Kalendarz · Ciemność i Apokalipsa
 
@@ -71,7 +83,7 @@ Kliknięcie paska wysyła jednokrotnie `czas` tak jak `/kal sync`, także gdy br
 
 ## v0.10.5 — jasność, pory roku i HOLDOVER
 
-- Administracja → Pory dnia (`/admin/calendar`) zawiera oddzielne tabele dla 360 dni Ishtaru i 400 dni Imperium. W wierszu daty wybierz godzinę „Jasno od” i „Ciemno od” w czasie gry. Zapis dotyczy jednego wiersza. Opcja Auto przywraca wyliczenie dla wybranego przejścia.
+- Administracja → Ustawienia kalendarza → Pory dnia (`/admin/calendar`) zawiera oddzielne tabele dla 360 dni Ishtaru i 400 dni Imperium. W wierszu daty wybierz godzinę „Jasno od” i „Ciemno od” w czasie gry. Zapis dotyczy jednego wiersza. Opcja Auto przywraca wyliczenie dla wybranego przejścia.
 - Wschód zaczyna się godzinę IG przed rozjaśnieniem, zmierzch godzinę IG przed zapadnięciem ciemności. Przejściowo przyjmujemy godziny z dawnej tabeli za początek wschodu i zmierzchu, a zmianę jasności godzinę później. Pora roku wynika z daty domeny.
 - Pomiar tworzy zaakceptowana zmiana flagi GMCP z ustaloną datą i godziną. Początkowa migawka i duplikaty nie dodają pomiarów. Jeżeli `czas` zakwestionuje kotwicę przed upływem godziny IG, serwer wycofa jej próbkę. Każde przejście ma osobny histogram. Auto wybiera najczęstszą godzinę, przy remisie preferuje ostatni pomiar, a bez danych korzysta z wartości sezonowej. Ręczna godzina zachowuje pierwszeństwo w prognozie. Obserwacje są nadal zbierane. Plik `<ścieżka kalendarza>.solar.json` należy uwzględnić w kopii zapasowej.
 - WWW i Discord oznaczają jasność jako prognozę po 180 s bez odczytu GMCP, o ile znana jest data i godzina. Mudlet w bieżącej domenie korzysta w pierwszej kolejności z lokalnego GMCP. Zegarek podaje sezon, fazę, jasność i odliczanie do najbliższej przewidywanej zmiany jasności. Szczegóły w `/kal`.

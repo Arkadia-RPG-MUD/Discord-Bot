@@ -75,8 +75,11 @@ func parseSystem(p map[string]string, now int64) (int64, worldPoint, error) {
 	if err != nil || percent > 100 {
 		return bad("procent Ciemnosci")
 	}
-	uptime, ok := systemUptime(p["uptime"])
-	if !ok {
+	// Uptime is optional corroboration, particularly for a repeated local
+	// hour in autumn. All elapsed times are derived from the restart stamp.
+	raw, reported := p["uptime"]
+	uptime, ok := systemUptime(raw)
+	if reported && !ok {
 		return bad("czas istnienia")
 	}
 	zone, err := time.LoadLocation("Europe/Warsaw")
@@ -85,7 +88,7 @@ func parseSystem(p map[string]string, now int64) (int64, worldPoint, error) {
 	}
 	born := systemStamp(p["born"], zone)
 	local := systemStamp(p["local_time"], zone)
-	if len(born) == 0 || len(local) == 0 {
+	if len(born) == 0 || len(local) == 0 || (!reported && len(born) != 1) {
 		return bad("data")
 	}
 	for _, at := range local {
@@ -94,7 +97,7 @@ func parseSystem(p map[string]string, now int64) (int64, worldPoint, error) {
 		}
 		for _, start := range born {
 			delta := at - start - uptime
-			if start > 0 && start <= at && delta >= -2 && delta <= 2 {
+			if start > 0 && start <= at && (!reported || (delta >= -2 && delta <= 2)) {
 				return start, worldPoint{At: at, Percent: int(percent)}, nil
 			}
 		}

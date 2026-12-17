@@ -1,6 +1,15 @@
-# Arkadia Bot — framework gildii v0.10.14
+# Arkadia Bot — framework gildii v0.10.15
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.15 — Mob Tracker podczas szybkiego marszu
+
+Mudlet zapamiętuje ID lokacji, czas i listę obiektów w chwili odebrania `gmcp.objects.nums`. Kolejny krok nie anuluje skanu poprzedniego pokoju. Raport do serwera i lokalna wizyta korzystają z tej samej obserwacji. Dane o wizytach pozostają w profilu Mudleta.
+
+- Jeśli ten sam numer obiektu występuje bez przerwy w kolejnych pokojach, tracker przypisuje go do pierwszego z nich. Dotyczy to także moba idącego za graczem. Po zniknięciu numeru z pełnej listy obiekt można ponownie zarejestrować. Dwa różne moby tego samego rodzaju mogą zostać oznaczone obok siebie.
+- Gdy opis dotrze po wyjściu z pokoju, tracker może jeszcze przez sekundę dopasować go do wcześniej zapamiętanego numeru obiektu. Nie opóźnia to zgłoszeń z kompletnym opisem. Przy sprzecznych ID z mappera pomija listę. Jeśli pierwsza lista pojawi się dopiero po zmianie lokacji, może zabraknąć informacji o tym, gdzie mob był widoczny.
+- Po publikacji wydania zaktualizuj pakiet w Mudlecie przez `/bot update now` lub przy następnym załadowaniu profilu z włączoną automatyczną aktualizacją. Zmiana działa z serwerem v0.10.14. Wcześniejsze wpisy pozostają w katalogu. Błędne lokacje można usunąć pojedynczo w menu **Administracja → Zarządzanie mobami** (`/admin/mobs`).
+- Aby sprawdzić trasę, włącz `/bot debug on`, przejdź przez kilka lokacji i wyłącz diagnostykę przez `/bot debug off`. W komunikatach `[DEBUG][MOB]` sprawdzisz ID lokacji wykrycia i pominięte powtórzenia. Testy lokalne uruchomisz przez `lua mudlet/arkadia_mob_test.lua`.
 
 ## v0.10.14 — Przypomnienia o świętach na Discordzie
 

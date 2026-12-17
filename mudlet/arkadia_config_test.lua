@@ -145,10 +145,24 @@ assert(#posts==p0+1 and #gets==g0 and not ArkadiaMob.enabled)
 local startup=posts[#posts].url
 fire('sysPostHttpDone',startup,{modules={'mob','map'}})
 assert(ArkadiaMob.enabled and not ArkadiaRadar.enabled and not ArkadiaMob.mapOn and #gets==g0+1)
+-- During the initial rules fetch, the mapper advances and repeats the old
+-- object. Test the actual registered handlers, also in the packaged script.
+ateam={objs={[375]={desc="wielka wiwerna"}}}
+gmcp.objects.nums={375}
 fire('gmcp.objects.nums');assert(#gets==g0+1)
+amap.curr.id=43
+fire('amapNewLocation',43)
+fire('gmcp.objects.nums')
+fire('sysGetHttpDone',gets[#gets],{revision=1,items={{kind="wiwerna",mode="word",pattern="wiwerna"}},next=-1})
 fire('sysGetHttpDone',gets[#gets],{revision=1,items={},next=-1})
-fire('sysGetHttpDone',gets[#gets],{revision=1,items={},next=-1})
-assert(table.concat(output):find('Synchronizacja zakonczona: 0 lokacji, 0 regul.',1,true))
+assert(table.concat(output):find('Synchronizacja zakonczona: 0 lokacji, 1 regul.',1,true))
+local scan=assert(ArkadiaMob.scanTimer)
+local runScan=assert(timers[scan]);timers[scan]=nil;runScan()
+assert(#posts==p0+2 and posts[#posts].data.room_id==42 and #ArkadiaMob.queue==0)
+assert(ArkadiaMob.visits["wiwerna:42"] and not ArkadiaMob.visits["wiwerna:43"])
+fire('sysPostHttpDone',posts[#posts].url,{added=0})
+ateam=nil;gmcp.objects.nums={};amap.curr.id=42
+fire("amapNewLocation",42);fire("gmcp.objects.nums")
 B.command('mob','map','on');B.command('map','on','');assert(ArkadiaRadar.enabled and ArkadiaMob.mapOn)
 B.command('mob','off','');assert(not ArkadiaMob.enabled)
 fire('sysDisconnectionEvent');assert(not ArkadiaRadar.enabled)

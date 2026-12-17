@@ -1,6 +1,6 @@
 -- Mob Tracker module of the unified ArkadiaBot package. Do not install separately.
 if ArkadiaMob and ArkadiaMob.uninstall then ArkadiaMob.uninstall() end
-ArkadiaMob = {url="https://bot.example.org/api/v1/mob", token="CHANGE_ME", enabled=false, handlers={}, aliases={}, visits={}, rules={}, locations={}, present={}, queue={}, revision=nil, serial=0, mapOn=true, highlighted={}}
+ArkadiaMob = {url="https://bot.example.org/api/v1/mob", token="CHANGE_ME", enabled=false, handlers={}, aliases={}, visits={}, rules={}, locations={}, owners={}, missing={}, batch={}, queue={}, revision=nil, serial=0, mapOn=true, highlighted={}}
 local M=ArkadiaMob
 local pl={ ["ą"]="a",["ć"]="c",["ę"]="e",["ł"]="l",["ń"]="n",["ó"]="o",["ś"]="s",["ź"]="z",["ż"]="z",["Ą"]="A",["Ć"]="C",["Ę"]="E",["Ł"]="L",["Ń"]="N",["Ó"]="O",["Ś"]="S",["Ź"]="Z",["Ż"]="Z" }
 local lowerPL={ ["Ą"]="ą",["Ć"]="ć",["Ę"]="ę",["Ł"]="ł",["Ń"]="ń",["Ó"]="ó",["Ś"]="ś",["Ź"]="ź",["Ż"]="ż" }
@@ -10,7 +10,11 @@ local function trace(s) if ArkadiaBot and ArkadiaBot.trace then ArkadiaBot.trace
 local function say(s) echo("\n[MOB] "..ascii(s).."\n") end
 local function norm(s) s=tostring(s or ""):lower():gsub("%s+"," "):match("^%s*(.-)%s*$"); for a,b in pairs(lowerPL) do s=s:gsub(a,b) end;return s end
 local function key(kind,room) return norm(kind)..":"..tostring(room) end
-local function room() return amap and amap.curr and tonumber(amap.curr.id) end
+local function validRoom(value)
+ local id=tonumber(value)
+ if id and id>0 and id<=2147483647 and id%1==0 then return id end
+end
+local function room() return amap and amap.curr and validRoom(amap.curr.id) end
 local function connected() local _,_,ok=getConnectionInfo();return ok==true end
 local function region(id) local ok,a=pcall(getRoomArea,id);if not ok or not a then return "" end;local o,n=pcall(getRoomAreaName,a);return o and tostring(n or "") or "" end
 local function auth() return {Authorization="Bearer "..M.token,["Content-Type"]="application/json",["X-Arkadia-Errors"]="json-v1"} end
@@ -39,6 +43,14 @@ local function reportError(operation,reason)
   say(detail);M.lastError=getEpoch();M.lastErrorText=detail
  end
 end
+local function invalidate()
+ if M.scanTimer then killTimer(M.scanTimer);M.scanTimer=nil end
+ M.batch={}
+ M.frame=nil
+ M.missing={}
+ M.queue={}
+ M.revision=nil
+end
 local function refresh() end
 local function flush()
  if not M.enabled or not M.revision or M.pendingPost then return end
@@ -47,43 +59,158 @@ local function flush()
  local url=serialURL("/observe","");M.pendingPost={url=url,report=report}
  local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(report),url,auth()) end)
  local failure=requestError(ok,ret,err)
- if failure then reportError("Zapis obserwacji",failure);M.pendingPost=nil;M.present={};M.queue={};M.revision=nil;return end
- M.postTimeout=tempTimer(15,function() M.pendingPost=nil;M.postTimeout=nil;M.present={};M.queue={};M.revision=nil;reportError("Zapis obserwacji","Limit czasu odpowiedzi API (15 s). Katalog zostanie odswiezony.");refresh() end)
+ if failure then reportError("Zapis obserwacji",failure);M.pendingPost=nil;invalidate();return end
+ M.postTimeout=tempTimer(15,function() M.pendingPost=nil;M.postTimeout=nil;invalidate();reportError("Zapis obserwacji","Limit czasu odpowiedzi API (15 s). Katalog zostanie odswiezony.");refresh() end)
 end
-local function scan()
- M.scanTimer=nil
- local id=room();if not M.enabled or not M.revision or M.awaiting or not connected() or not id or id~=M.current then return end
- local hits,seen,sent,changed={}, {},{},false
- for _,raw in pairs(gmcp and gmcp.objects and gmcp.objects.nums or {}) do
-   local n=tonumber(raw);local obj=n and ateam and ateam.objs and ateam.objs[n];local fromTeam=obj~=nil
-   if not obj and n and gmcp.objects.data then obj=gmcp.objects.data[tostring(n)] or gmcp.objects.data[n] end
-   if type(obj)=="table" and type(obj.desc)=="string" and obj.avatar~=true and (fromTeam or obj.living==true) then
-     local kind=match(obj.desc);if kind then local k=key(kind,id);seen[k]=true;if not M.present[k] then if #hits<20 and not sent[k] then hits[#hits+1]=obj.desc;sent[k]=true end;if visit(kind,id,os.time()) then changed=true end end end
+-- Objects.Nums is a membership snapshot. Never pair a later global GMCP
+-- table with a room looked up when a timer or HTTP callback happens to run.
+local function scan(frame)
+ if not M.enabled or not M.revision or not connected() then return end
+ local id=frame.id
+ local hits,seen,changed={}, {},false
+ for _,desc in pairs(frame.objects) do
+  local kind=desc and match(desc)
+  if kind then
+   local k=key(kind,id)
+   if frame.present[k] then
+    seen[k]=true
+   elseif not seen[k] and #hits<20 then
+    hits[#hits+1]=desc
+    seen[k]=true
+    if visit(kind,id,frame.at) then changed=true end
    end
+  end
  end
- if changed then save() end
- -- One report per newly present kind/room. Server revalidates the full description.
  if #hits>0 then
-   if #M.queue>=100 then say("Kolejka obserwacji pelna; nowe raporty moga zostac pominiete.");return end
-   M.queue[#M.queue+1]={revision=M.revision,room_id=id,region=region(id),descriptions=hits}
-   for k in pairs(sent) do M.present[k]=true end
-   for k in pairs(M.present) do if not seen[k] then M.present[k]=nil end end
-   flush()
- else M.present=seen end
+  if #M.queue>=100 then say("Kolejka obserwacji pelna; nowe raporty moga zostac pominiete.");return changed end
+  trace("Wykrycie | lokacja: "..id.." | ruch: "..frame.epoch.." | rodzaje: "..#hits)
+  M.queue[#M.queue+1]={revision=M.revision,room_id=id,region=region(id),descriptions=hits}
+  flush()
+ end
+ frame.present=seen
+ return changed
 end
-local function schedule() if M.scanTimer then killTimer(M.scanTimer) end;M.scanTimer=tempTimer(0.03,scan) end
+
+-- Coalesce updates within a room, never across room boundaries. A burst of
+-- moves uses one timer. Old callbacks cannot consume a new session's batch.
+local function schedule(frame)
+ if not M.enabled or (not M.revision and not M.sync) then return end
+ local batch=M.batch
+ if frame and not frame.queued then
+  if #batch>=100 then trace("Pominieto obserwacje: pelny bufor lokacji.");return end
+  frame.queued=true
+  batch[#batch+1]=frame
+ end
+ if M.scanTimer or #batch==0 or not M.revision then return end
+ M.scanTimer=tempTimer(0.03,function()
+  if M.batch~=batch then return end
+  M.scanTimer=nil
+  M.batch={}
+  local changed=false
+  for _,pending in ipairs(batch) do
+   pending.queued=false
+   if scan(pending) then changed=true end
+  end
+  if changed then save() end
+ end)
+end
+
+local function description(n)
+ local objects=gmcp and gmcp.objects
+ local raw=objects and objects.data
+ local data=raw and (raw[tostring(n)] or raw[n])
+ local team=ateam and ateam.objs and (ateam.objs[n] or ateam.objs[tostring(n)])
+ if type(data)=="table" and (data.avatar==true or data.living==false) then return nil end
+ if type(team)=="table" then
+  if team.avatar==true or team.living==false then return nil end
+  if type(team.desc)=="string" and team.desc~="" then return team.desc end
+ end
+ if type(data)=="table" and data.living==true and type(data.desc)=="string" and data.desc~="" then return data.desc end
+ return false -- The list can arrive before ATEAM has parsed the description.
+end
+
+-- A description can arrive after the next step, even after the scan timer.
+-- Resolve only IDs captured in a membership list. Give late packets one
+-- second after leaving, without delaying observations already complete.
+local function objectsParsed()
+ if not M.enabled or not next(M.missing) then return end
+ local now=getEpoch()
+ for n,frame in pairs(M.missing) do
+  if frame.objects[n]~=false or (frame.left and now-frame.left>1) then
+   M.missing[n]=nil
+  else
+   local value=description(n)
+   if value~=false then
+    M.missing[n]=nil
+    frame.objects[n]=value
+    if value then schedule(frame) end
+   end
+  end
+ end
+end
+
+local function captureList()
+ if not M.enabled or not connected() or (not M.revision and not M.sync) then return end
+ local id=M.current
+ local nums=gmcp and gmcp.objects and gmcp.objects.nums
+ if not id or room()~=id or type(nums)~="table" then
+  trace("Pominieto liste obiektow: brak zgodnej lokacji mappera.")
+  return
+ end
+ local frame=M.frame or {id=id,epoch=M.epoch,present={}}
+ local objects,owners={},{}
+ for _,raw in pairs(nums) do
+  local n=tonumber(raw)
+  if n then
+   -- An uninterrupted object ID belongs to its first room. A new complete
+   -- list without that ID releases it. Different mobs of one kind have
+   -- different IDs, so adjacent legitimate spawns remain independent.
+   local owner=M.owners[n] or id
+   owners[n]=owner
+   if owner==id then
+    local desc=description(n)
+    if desc==false and frame.objects and frame.objects[n] then desc=frame.objects[n] end
+    objects[n]=desc
+    M.missing[n]=desc==false and frame or nil
+   elseif ArkadiaBot and ArkadiaBot.debugEnabled then
+    local desc=description(n)
+    if desc and match(desc) then trace("Pominieto powtorzony obiekt | lokacja: "..owner.." -> "..id) end
+   end
+  end
+ end
+ frame.at=os.time()
+ frame.objects=objects
+ M.owners=owners
+ M.frame=frame
+ schedule(frame)
+ objectsParsed()
+end
+
+local function move(_,raw)
+ if not M.enabled then return end
+ local id=validRoom(raw)
+ if raw==nil then id=room() end
+ if id==M.current then return end
+ if M.frame then M.frame.left=getEpoch() end
+ M.current=id
+ M.arrived=os.time()
+ M.epoch=M.epoch+1
+ M.frame=nil
+ if id then touch(id,M.arrived) end
+end
+
 local function finishSync()
  local s=M.sync;M.sync=nil;if M.revision~=s.revision then M.queue={} end;M.rules=s.rules;M.locations=s.locations;M.revision=s.revision
- if M.current and not M.awaiting then touch(M.current,M.arrived) end
+ if M.frame then touch(M.frame.id,M.arrived) end
  local summary="Synchronizacja zakonczona: "..#M.locations.." lokacji, "..#M.rules.." regul."
  if s.verbose or s.startup then say(summary) else trace(summary) end
- highlight();flush();if M.showAfter then local q=M.showAfter;M.showAfter=nil;M.show(q) end;schedule()
+ highlight();flush();if M.showAfter then local q=M.showAfter;M.showAfter=nil;M.show(q) end;schedule(M.frame)
 end
 local function pageRequest(section,offset)
  local s=M.sync;if not s then return end
  s.section=section;s.url=serialURL("/state","section="..section.."&offset="..offset)
- local ok,ret,err=pcall(getHTTP,s.url,auth());local failure=requestError(ok,ret,err);if failure then M.sync=nil;M.revision=nil;M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure);return end
- M.syncTimeout=tempTimer(20,function() M.sync=nil;M.revision=nil;M.syncTimeout=nil;M.rules={};M.locations={};clearHighlights();say("Limit czasu pobrania katalogu.") end)
+ local ok,ret,err=pcall(getHTTP,s.url,auth());local failure=requestError(ok,ret,err);if failure then M.sync=nil;invalidate();M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure);return end
+ M.syncTimeout=tempTimer(20,function() M.sync=nil;invalidate();M.syncTimeout=nil;M.rules={};M.locations={};clearHighlights();say("Limit czasu pobrania katalogu.") end)
 end
 refresh=function(verbose,startup)
  if not M.enabled then return end
@@ -92,8 +219,9 @@ refresh=function(verbose,startup)
 end
 local function periodic() M.refreshTimer=nil;if M.enabled then refresh();M.refreshTimer=tempTimer(60,periodic) end end
 local function stop(silent)
- M.enabled=false;M.revision=nil;M.rules={};M.locations={};M.present={};M.queue={};M.sync=nil;M.pendingPost=nil;M.showAfter=nil
- for _,k in ipairs({"scanTimer","refreshTimer","syncTimeout","postTimeout"}) do if M[k] then killTimer(M[k]);M[k]=nil end end
+ M.enabled=false;invalidate()
+ M.current=nil;M.owners={};M.rules={};M.locations={};M.sync=nil;M.pendingPost=nil;M.showAfter=nil
+ for _,k in ipairs({"refreshTimer","syncTimeout","postTimeout"}) do if M[k] then killTimer(M[k]);M[k]=nil end end
  clearHighlights();if not silent then say("Tracker wylaczony.") end
 end
 M.stop=stop
@@ -103,7 +231,10 @@ function M.start(fresh)
  if M.token=="CHANGE_ME" and ArkadiaBot then M.token=ArkadiaBot.token end
  if not M.url:match("^https://[^%s]+/api/v1/mob$") or type(M.token)~="string" or #M.token~=64 then say("Ustaw HTTPS i osobisty token API.");return end
  if not connected() then say("Najpierw polacz sie z gra.");return end
- M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=not fresh;M.present={};refresh(false,true);M.refreshTimer=tempTimer(60,periodic)
+ M.enabled=true;M.current=room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1
+ refresh(false,true)
+ if fresh then captureList() end
+ M.refreshTimer=tempTimer(60,periodic)
 end
 function M.show(filter)
  if not M.revision then say("Brak aktualnego katalogu. Uzyj /bot mob on.");return end
@@ -124,13 +255,15 @@ function M.command(cmd,arg)
 end
 M.file=getMudletHomeDir().."/arkadia_mob_visits.lua";load()
 local function event(name,fn) M.handlers[#M.handlers+1]=registerAnonymousEventHandler(name,fn) end
-event("amapNewLocation",function(_,id) if not M.enabled then return end;M.current=tonumber(id) or room();M.arrived=os.time();M.epoch=(M.epoch or 0)+1;M.awaiting=true;M.present={};if M.scanTimer then killTimer(M.scanTimer);M.scanTimer=nil end;if M.current then touch(M.current) end end)
-event("gmcp.objects.nums",function() if M.enabled then M.current=room();M.awaiting=false;schedule() end end)
-event("gmcp_parsing_finished",function() if M.enabled and not M.awaiting then schedule() end end)
-event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure or "Nieprawidlowa odpowiedz API (oczekiwano JSON katalogu). Sprawdz serwer.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;M.revision=nil;refresh(s.verbose,s.startup);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
-event("sysGetHttpError",function(_,message,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;M.revision=nil;M.queue={};M.present={};M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",httpError(message)) end end)
+event("amapNewLocation",move)
+event("setPosition",move)
+event("gmcp.objects.nums",captureList)
+event("gmcp.objects.data",objectsParsed)
+event("gmcp_parsing_finished",objectsParsed)
+event("sysGetHttpDone",function(_,url,body) local s=M.sync;if not s or url~=s.url then return end;if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.items)~="table" or not tonumber(d.revision) or not tonumber(d.next) then M.sync=nil;invalidate();M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",failure or "Nieprawidlowa odpowiedz API (oczekiwano JSON katalogu). Sprawdz serwer.");return end;if s.revision and s.revision~=d.revision then M.sync=nil;invalidate();refresh(s.verbose,s.startup);return end;s.revision=d.revision;for _,x in ipairs(d.items) do s[s.section][#s[s.section]+1]=x end;if d.next>=0 then pageRequest(s.section,d.next) elseif s.section=="rules" then pageRequest("locations",0) else finishSync() end end)
+event("sysGetHttpError",function(_,message,url) if M.sync and M.sync.url==url then if M.syncTimeout then killTimer(M.syncTimeout);M.syncTimeout=nil end;M.sync=nil;invalidate();M.rules={};M.locations={};clearHighlights();reportError("Synchronizacja katalogu",httpError(message)) end end)
 event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p.url~=url then return end;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.pendingPost=nil;local ok,d=pcall(yajl.to_value,body);local failure=ok and applicationError(d);if failure or not ok or type(d)~="table" or type(d.added)~="number" then
- reportError("Zapis obserwacji",failure or "Nieprawidlowa odpowiedz API.");M.present={};M.queue={};M.revision=nil
+ reportError("Zapis obserwacji",failure or "Nieprawidlowa odpowiedz API.");invalidate()
  if failure and d.code=="refresh_configuration" then refresh() end
  return
  end
@@ -139,8 +272,8 @@ event("sysPostHttpDone",function(_,url,body) local p=M.pendingPost;if not p or p
   for _,l in ipairs(d.added_locations) do say("Dodano moba: "..text(l.kind).." | ID: "..tostring(l.room_id).." | "..text(l.region)) end
  else say("Dodano lokacje mobow: "..d.added.." | ID: "..p.report.room_id) end
  refresh()
- end;flush();schedule() end end)
-event("sysPostHttpError",function(_,message,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;M.present={};M.queue={};M.revision=nil;local detail,status=httpError(message);reportError("Zapis obserwacji",detail);if status==409 then refresh() end end end)
+ end;flush() end end)
+event("sysPostHttpError",function(_,message,url) if M.pendingPost and M.pendingPost.url==url then M.pendingPost=nil;if M.postTimeout then killTimer(M.postTimeout);M.postTimeout=nil end;invalidate();local detail,status=httpError(message);reportError("Zapis obserwacji",detail);if status==409 then refresh() end end end)
 for _,name in ipairs({"sysDisconnectionEvent","sysConnectionEvent","sysExitEvent"}) do event(name,function() stop(true) end) end
 -- Only the shared /bot alias is installed by arkadia_config.lua.
 function M.uninstall()

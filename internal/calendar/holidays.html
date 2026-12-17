@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Przypomnienia o świętach — Arkadia Bot</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/menu.css">
+<style>
+#holidays {--green:#87e2cc;--gold:#ffcd83; font-variant-numeric:tabular-nums}
+#holidays [data-js]{display:none}
+#holidays.enhanced [data-js]{display:flex}
+#holidays p:last-child,#holidays h2,#holidays h3{margin:0}
+#holidays .delivery{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:15px 19px}
+.delivery>div{flex:1 1 420px}
+.delivery h2{display:flex;align-items:center;gap:9px}
+.delivery svg{color:var(--accent);flex:none}
+.delivery p{font-size:14px;color:var(--muted);margin:5px 0 0}
+.delivery a{overflow-wrap:anywhere}
+.delivery .mention{cursor:pointer}
+#holidays .filter-bar{align-items:center;flex-wrap:wrap;gap:12px 22px;margin-bottom:16px}
+#holidays .filter-bar label{cursor:pointer}
+#holidays .filter-bar input[type=search]{flex:1 1 220px;max-width:380px;margin-left:auto}
+#holidays .domains{display:flex;align-items:center;gap:3px;padding:3px;background:#0d121a;border:1px solid var(--line);border-radius:11px}
+#holidays .domains button{min-height:36px;border:0;background:transparent;color:var(--muted);font-size:14px;padding:5px 13px}
+#holidays .domains [aria-pressed=true]{color:var(--ink);background:#2b3a4d}
+#holidays .domains button:hover{color:white}
+#holidays .group{--tone:var(--green);padding:0;overflow:hidden}
+#holidays .group[data-domain=imperium]{--tone:var(--gold)}
+#holidays .group-title{padding:14px 18px;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;background:#202d3c}
+#holidays .group-title h2{color:var(--tone)}
+#holidays .tip{color:var(--muted);font-size:14px;margin:0 0 14px}
+#holidays .columns,#holidays .event{display:grid;grid-template-columns:minmax(178px,1.3fr) minmax(155px,1fr) minmax(395px,2.2fr) minmax(118px,.74fr) 75px;align-items:center;gap:6px 12px;padding:10px 18px}
+#holidays .columns{font-size:12px;font-weight:600;color:var(--muted);background:#16202b}
+#holidays .event{border-top:1px solid var(--line);scroll-margin:20px 0 120px}
+#holidays .event:hover{background:#1d2938}
+#holidays .active{box-shadow:inset 3px 0 var(--tone);background:#1d2b37}
+#holidays .event-head{min-width:0;overflow-wrap:anywhere}
+#holidays h3{font-size:15px;font-weight:600}
+#holidays .active h3,#holidays .plan{color:var(--tone)}
+#holidays .plan,#holidays .next small{display:block;font-size:12px}
+#holidays .next{font-size:14px;min-width:0;overflow-wrap:anywhere}
+#holidays .next strong{font-weight:550}
+#holidays .timings{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+#holidays .timings label{cursor:pointer;min-height:36px;position:relative}
+#holidays .timings input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+#holidays .timings span{display:flex;align-items:center;justify-content:center;min-height:36px;padding:6px 10px;font-size:13px;border:1px solid #435167;border-radius:8px;color:#c9d6e8;background:#141e2a;white-space:nowrap}
+#holidays .timings label:hover span{border-color:var(--tone)}
+#holidays .timings input:checked+span{color:#0d1e26;background:var(--tone);border-color:var(--tone);font-weight:700}
+#holidays .timings input:focus-visible+span{outline:2px solid white;outline-offset:3px}
+#holidays .extras input{font-size:14px;padding:6px 9px;min-height:36px}
+#holidays .extras input::placeholder{color:#8e9db0}
+#holidays .extras input[aria-invalid=true]{border-color:var(--danger)}
+#holidays .extras small{display:none}
+#holidays .clear{padding:5px;min-height:36px;background:transparent;color:var(--muted);font-size:13px;border-color:transparent}
+#holidays .clear:hover{color:var(--danger);border-color:currentColor}
+#holidays .save{position:sticky;z-index:2;bottom:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#202c3b;border:1px solid #415269;box-shadow:0 6px 20px #0006;border-radius:12px;padding:12px 18px}
+#holidays .save output{margin-right:auto;flex:1 1 180px;font-size:14px;color:var(--muted)}
+#holidays .save output[data-type=ok]{color:var(--good)}
+#holidays .save output[data-type=error]{color:var(--danger)}
+#holidays .save output[data-type=dirty]{color:var(--accent)}
+#holidays .save strong{font-weight:600}
+#holidays .save button:disabled{cursor:default}
+@media(max-width:1070px){
+ #holidays .columns{display:none}
+ #holidays .event{grid-template-columns:minmax(190px,1fr) minmax(175px,1fr) 115px;gap:10px 15px;padding:14px 18px}
+ #holidays .timings{grid-column:1/3;grid-row:2}
+ #holidays .clear{grid-column:3;grid-row:1}
+ #holidays .extras{grid-column:3;grid-row:2}
+ #holidays .extras input{padding:6px}
+ #holidays .extras small{display:block;font-size:12px}
+}
+@media(max-width:730px){
+ #holidays .event{grid-template-columns:1fr auto;padding:16px 14px;gap:7px 10px}
+ #holidays .next{grid-column:1/-1;display:flex;align-items:baseline;gap:5px 12px;flex-wrap:wrap}
+ #holidays .timings{grid-column:1/-1;grid-row:auto;display:grid;grid-template-columns:repeat(6,1fr);margin:4px 0}
+ #holidays .timings label,#holidays .timings span{width:100%;min-height:40px;padding-inline:0}
+ #holidays .clear{grid-column:2;grid-row:1}
+ #holidays .extras{grid-column:1/-1;grid-row:auto;display:flex;align-items:center;flex-direction:row;gap:8px}
+ #holidays .extras input{max-width:160px;font-size:16px}
+ #holidays .extras small{display:block;font-size:13px}
+ #holidays .filter-bar{gap:10px}
+ #holidays .filter-bar input[type=search]{max-width:none;flex-basis:100%}
+ #holidays .save{padding:10px 12px;gap:6px 12px;bottom:4px}
+ #holidays .save strong,#holidays .save output{font-size:13px}
+ #holidays .save output{flex:1 1 130px}
+ #holidays .save button{flex:1 1 auto;padding:7px;font-size:14px}
+ #holidays .domains{flex:1 1 auto}
+ #holidays .domains button{flex:1;padding:5px 8px}
+ #holidays .group-title{padding:12px 14px}
+}
+@media(max-width:453px){
+ #holidays .timings{grid-template-columns:repeat(3,1fr)}
+ #holidays .save button{flex-basis:40%}
+ #holidays .save output{text-align:right}
+ #holidays .delivery{padding:14px}
+ #holidays .delivery h2{font-size:17px}
+}
+</style>
+</head>
+<body><main>
+{{.Menu}}
+<h1>Ustawienia kalendarza</h1>
+<nav aria-label="Ustawienia kalendarza"><a href="/admin/calendar">Ciemność i pory dnia</a><a href="/admin/calendar?tab=holidays" aria-current="page">Przypomnienia o świętach</a></nav>
+<form id="holidays" method="post" action="/admin/calendar?tab=holidays" data-zone="{{.Zone}}" data-now="{{.Now}}" data-quiet-start="{{.QuietStart}}" data-quiet-end="{{.QuietEnd}}" data-ready="{{if .Channel}}yes{{else}}no{{end}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="holidays">
+<input type="hidden" name="revision" value="{{.Revision}}">
+<section class="delivery">
+ <div><h2><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 6 2 8H4c0-2 2-2 2-8M10 20a2.5 2.5 0 0 0 4 0"/></svg> Przypomnienia na Discordzie</h2>
+ {{if .Channel}}
+ <p>Ten sam kanał co przypomnienia o kluczach · <a href="/admin/discord">{{.Channel}}</a></p>
+ <p>{{if .Quiet}}Cisza nocna {{.Quiet}} ({{.Zone}}). Bot pomija te terminy.{{else}}Cisza nocna wyłączona · {{.Zone}}{{end}}</p>
+ {{else}}
+ <p><span class="error">Wysyłka wyłączona.</span> Możesz zapisać ustawienia. Sprawdź <a href="/admin/discord">kanał przypomnień</a> i opcję <code>REMINDER_ENABLED</code>, a potem uruchom usługę ponownie.</p>
+ {{end}}</div>
+ <label class="mention"><input type="checkbox" name="here" {{if .Here}}checked{{end}}> Dodawaj wzmiankę @here</label>
+</section>
+<div class="filter-bar" data-js>
+ <div class="domains" role="group" aria-label="Filtr domen">
+  <button type="button" data-filter-domain="" aria-pressed="true">Wszystkie</button>
+  {{range .Groups}}<button type="button" data-filter-domain="{{.Domain}}" aria-pressed="false">{{.Name}}</button>{{end}}
+ </div>
+ <label><input id="enabled-only" type="checkbox"> Tylko włączone</label>
+ <input id="find-event" type="search" placeholder="Szukaj święta…" aria-label="Szukaj święta">
+</div>
+<p class="tip" id="lead-help">Wybierz do 12 terminów na święto, maksymalnie 7 dni wcześniej. <b>Start</b> oznacza początek wydarzenia. Inne minuty oddziel przecinkami, np. 5, 90. Pusty wiersz wyłącza przypomnienia. Wszystkie terminy są w czasie rzeczywistym.</p>
+{{range .Groups}}{{$group:=.}}
+<section class="group" data-domain="{{.Domain}}">
+ <div class="group-title"><h2>{{.Name}}</h2><span class="pill {{if .Ready}}ok{{else}}warn{{end}}">{{.Status}}</span>{{if not .Ready}}<small>Wysyłka czeka na synchronizację zegara tej domeny.</small>{{end}}</div>
+ <div class="columns" aria-hidden="true"><span>Święto</span><span>Najbliższy początek</span><span>Przypomnij przed startem</span><span>Inne (min)</span><span></span></div>
+ {{range .Rows}}{{$row:=.}}
+ <div class="event{{if .Enabled}} active{{end}}" data-id="{{.ID}}" data-starts="{{.Starts}}">
+  <div class="event-head"><h3 id="{{.ID}}">{{.Name}}</h3><span class="plan"></span></div>
+  <div class="next">{{if .Next}}<strong>{{.Local}} RL</strong><small>{{.Date}} IG</small>{{else}}<small>{{if $group.Ready}}Brak prognozy{{else}}Brak terminu{{end}}</small>{{end}}</div>
+  <div class="timings" role="group" aria-labelledby="{{.ID}}" aria-describedby="lead-help">
+   {{range .Options}}<label><input type="checkbox" name="lead.{{$row.ID}}" value="{{.Minutes}}" {{if .Selected}}checked{{end}}><span>{{.Label}}</span></label>{{end}}
+  </div>
+  <label class="extras"><small>Inne (min)</small><input type="text" name="more.{{.ID}}" maxlength="96" autocomplete="off" placeholder="np. 90" value="{{.Other}}" aria-label="Inne minuty — {{.Name}}, {{$group.Name}}" aria-describedby="lead-help"></label>
+  <button type="button" class="clear" data-js {{if not .Enabled}}hidden{{end}} aria-label="Wyłącz przypomnienia — {{.Name}}, {{$group.Name}}">Wyczyść</button>
+ </div>
+ {{end}}
+</section>
+{{end}}
+<p class="empty" id="no-results" hidden>Brak świąt pasujących do filtrów.</p>
+<div class="save">
+ <strong>Włączone <span id="selected">{{.Count}}</span> / {{.Total}}</strong>
+ <output id="feedback" role="status">{{if .Saved}}Zapisano ustawienia{{end}}</output>
+ <button type="reset" class="ghost">Cofnij zmiany</button>
+ <button type="submit" class="primary">Zapisz zmiany</button>
+</div>
+</form>
+</main>
+<script src="/ui/ui.js" defer></script>
+<script src="/admin/calendar/holidays.js" defer></script>
+</body></html>

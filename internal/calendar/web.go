@@ -21,6 +21,7 @@ func worldDate(zone *time.Location,at int64)string{
 
 func (s *Service) Register(m *http.ServeMux) {
  m.HandleFunc("/admin/calendar",s.adminSolar)
+ m.HandleFunc("/admin/calendar/holidays.js",holidayScript)
  m.HandleFunc("/calendar",s.web)
  m.HandleFunc("/calendar/status",s.status)
  m.HandleFunc("/calendar/calendar.js",calendarScript)

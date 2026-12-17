@@ -1,11 +1,13 @@
 package discord
 
 import (
+	"arkadia-bot/internal/calendar"
 	"arkadia-bot/internal/timer"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -20,6 +22,7 @@ import (
 
 // ReminderConfig uses real hours for expiry thresholds and local wall time for quiet hours.
 type ReminderConfig struct {
+	Calendar             *calendar.Service
 	Channel, Token, Path string
 	Hours                []int
 	Kinds                map[string]bool
@@ -79,8 +82,9 @@ type reminderRecord struct {
 	Hours   int       `json:"hours"`
 }
 type reminderState struct {
-	Channel string                    `json:"channel"`
-	Sent    map[string]reminderRecord `json:"sent"`
+	Channel  string                    `json:"channel"`
+	Sent     map[string]reminderRecord `json:"sent"`
+	Holidays map[string]int64          `json:"holidays,omitempty"`
 }
 type ReminderWorker struct {
 	cfg           ReminderConfig
@@ -98,6 +102,9 @@ func NewReminderWorker(store timer.Store, c ReminderConfig) *ReminderWorker {
 	}
 	c.Hours = append([]int(nil), c.Hours...)
 	sort.Ints(c.Hours)
+	if c.Calendar != nil {
+		c.Calendar.SetReminderDelivery(c.Channel, c.QuietStart, c.QuietEnd)
+	}
 	return &ReminderWorker{cfg: c, store: store, base: "https://discord.com/api/v10", client: &http.Client{Timeout: 12 * time.Second}, now: time.Now}
 }
 func (w *ReminderWorker) load() error {
@@ -119,6 +126,14 @@ func (w *ReminderWorker) load() error {
 	for _, r := range s.Sent {
 		if r.Hours < 1 || r.Expires.IsZero() {
 			return fmt.Errorf("invalid reminder state record")
+		}
+	}
+	if s.Holidays == nil {
+		s.Holidays = map[string]int64{}
+	}
+	for key, start := range s.Holidays {
+		if key == "" || start <= 0 {
+			return fmt.Errorf("invalid holiday reminder state")
 		}
 	}
 	// Keep deduplication history when an administrator moves the notification channel.
@@ -196,8 +211,17 @@ func (w *ReminderWorker) send(ctx context.Context, i timer.Item, h int, now time
 		loc = "—"
 	}
 	content := fmt.Sprintf("@here\n%s **%s niedługo wygasa!**\n**%s**\nPozostało: **%.1f h** (próg %d h)\nWygasa: <t:%d:F> (<t:%d:R>)\nWspólny: %s · Wyjęcie: %s\nSprawdź, czy można jeszcze wykorzystać przedmiot.", symbol, kind, reminderText(i.Name, 150), i.Expires().Sub(now).Hours(), h, i.Expires().Unix(), i.Expires().Unix(), shared, loc)
-	nonce := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%d", w.cfg.Channel, i.ID, i.Expires().UTC().Format(time.RFC3339Nano), h))))[:24]
-	raw, e := json.Marshal(M{"content": content, "allowed_mentions": M{"parse": []string{"everyone"}}, "nonce": nonce, "enforce_nonce": true})
+	id := fmt.Sprintf("%s/%s/%d", i.ID, i.Expires().UTC().Format(time.RFC3339Nano), h)
+	return w.postReminder(ctx, content, id, true, i.Expires())
+}
+
+func (w *ReminderWorker) postReminder(ctx context.Context, content, id string, here bool, deadline time.Time) error {
+	mentions := []string{}
+	if here {
+		mentions = append(mentions, "everyone")
+	}
+	nonce := fmt.Sprintf("%x", sha256.Sum256([]byte(w.cfg.Channel+"/"+id)))[:24]
+	raw, e := json.Marshal(M{"content": content, "allowed_mentions": M{"parse": mentions}, "nonce": nonce, "enforce_nonce": true})
 	if e != nil {
 		return e
 	}
@@ -208,7 +232,7 @@ func (w *ReminderWorker) send(ctx context.Context, i timer.Item, h int, now time
 	req.Header.Set("Authorization", "Bot "+w.cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	// Recheck local time immediately before dispatch, including when a prior HTTP request was slow.
-	if w.cfg.quiet(w.now()) || !w.now().Before(i.Expires()) {
+	if now := w.now(); w.cfg.quiet(now) || !now.Before(deadline) {
 		return errReminderDeferred
 	}
 	res, e := w.client.Do(req)
@@ -225,15 +249,24 @@ func (w *ReminderWorker) send(ctx context.Context, i timer.Item, h int, now time
 
 var errReminderDeferred = fmt.Errorf("reminder deferred")
 
-// Sync is called only by the single worker. Confirmed deliveries are recorded atomically.
-func (w *ReminderWorker) Sync(ctx context.Context) error {
+func (w *ReminderWorker) prepare() error {
 	if e := w.load(); e != nil {
 		return e
 	}
 	if w.dirty {
-		if e := w.save(); e != nil {
-			return e
-		}
+		return w.save()
+	}
+	return nil
+}
+
+// Both schedules share one serial worker and one atomic delivery journal.
+func (w *ReminderWorker) Sync(ctx context.Context) error {
+	return errors.Join(w.syncTimers(ctx), w.syncHolidays(ctx))
+}
+
+func (w *ReminderWorker) syncTimers(ctx context.Context) error {
+	if err := w.prepare(); err != nil {
+		return err
 	}
 	items := w.store.List()
 	now := w.now()
@@ -291,14 +324,24 @@ func (w *ReminderWorker) Sync(ctx context.Context) error {
 func (w *ReminderWorker) Run(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	var holidayTick <-chan time.Time
+	if w.cfg.Calendar != nil {
+		h := time.NewTicker(10 * time.Second)
+		defer h.Stop()
+		holidayTick = h.C
+	}
+	err := w.Sync(ctx)
 	for {
-		if e := w.Sync(ctx); e != nil && ctx.Err() == nil {
-			log.Printf("discord reminders: %v", e)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("discord reminders: %v", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			err = w.syncTimers(ctx)
+		case <-holidayTick:
+			err = w.syncHolidays(ctx)
 		}
 	}
 }

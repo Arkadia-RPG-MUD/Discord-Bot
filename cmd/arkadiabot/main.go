@@ -113,6 +113,7 @@ func main() {
 	timers := &timer.Service{Store: store, Catalog: cat, Config: timer.Config{Guild: guild, Zone: zone, KeyHours: hours("KEY_HOURS", 120), MagicHours: hours("MAGIC_HOURS", 120), MagicOverrides: over, ArchiveDays: &days}, Now: time.Now}
 	router.Register(timers)
 	var board, magicBoard, calendarBoard, clockBoard *discord.Board
+	var calendarService *calendar.Service
 	var radarService *radar.Service
 	mux := http.NewServeMux()
 	radarEnabled, e := strconv.ParseBool(strings.ToLower(strings.TrimSpace(env("RADAR_ENABLED", "false"))))
@@ -135,6 +136,7 @@ func main() {
 		if err != nil {log.Fatal(err)}
 		cs.Register(mux); router.Register(cs)
 		accountStore.World = cs.PublicStatus
+		calendarService = cs
 		log.Print("Calendar enabled: /calendar")
 		if dc.CalendarChannel != "" && dc.Guild != "" && os.Getenv("DISCORD_BOT_TOKEN") != "" {
 			state := env("CALENDAR_BOARD_STATE", env("DATA_FILE", "data/timers.json")+".calendar-board")
@@ -250,7 +252,11 @@ func main() {
 			}
 			kinds[k] = true
 		}
-		reminders = discord.NewReminderWorker(store, discord.ReminderConfig{Channel: ch, Token: os.Getenv("DISCORD_BOT_TOKEN"), Path: env("REMINDER_STATE_FILE", env("DATA_FILE", "data/timers.json")+".reminders.json"), Hours: hs, Kinds: kinds, Zone: zone, QuietStart: qs, QuietEnd: qe})
+		reminders = discord.NewReminderWorker(store, discord.ReminderConfig{
+			Channel: ch, Token: os.Getenv("DISCORD_BOT_TOKEN"),
+			Path: env("REMINDER_STATE_FILE", env("DATA_FILE", "data/timers.json")+".reminders.json"),
+			Hours: hs, Kinds: kinds, Zone: zone, QuietStart: qs, QuietEnd: qe, Calendar: calendarService,
+		})
 	}
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: accountStore.Wrap(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -49,6 +49,7 @@ func(s *Service) adminSolar(w http.ResponseWriter,r *http.Request){
  u,ok:=accounts.Principal(r)
  if !ok||!u.Admin{http.Error(w,"Forbidden",403);return}
  w.Header().Set("Cache-Control","no-store")
+ if r.URL.Query().Get("tab")=="holidays"{s.holidayAdmin(w,r);return}
  d:=r.URL.Query().Get("domain")
  if d==""{d="ishtar"}
  days:=int(yearSeconds(d)/daySeconds)
@@ -102,6 +103,7 @@ var solarPage=template.Must(template.New("solar").Funcs(template.FuncMap{"before
 #darkness input {width:9rem}
 #darkness [role=status] {flex-basis:100%;font-size:.9rem}
 </style></head><body><main>{{.Menu}}<h1>Ustawienia kalendarza</h1>
+<nav aria-label="Ustawienia kalendarza"><a href="/admin/calendar" aria-current="page">Ciemność i pory dnia</a><a href="/admin/calendar?tab=holidays">Przypomnienia o świętach</a></nav>
 <section id="darkness">
  <div><h2>Ciemność po odrodzeniu świata</h2>
  <p>Tuż po Apokalipsie Ciemność zwykle opanowuje 4–6% świata. Domyślna wartość to 5%.</p>

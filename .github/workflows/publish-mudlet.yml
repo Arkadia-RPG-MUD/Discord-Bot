@@ -56,6 +56,7 @@ jobs:
           node internal/ui/world_test.cjs
           node internal/radar/radar_test.cjs
           node internal/calendar/calendar_test.cjs
+          node internal/calendar/holidays_test.cjs
           node internal/calendar/world_test.cjs
           python3 scripts/test-release.py
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RELEASE_DIR/arkadiabot-linux-amd64" ./cmd/arkadiabot

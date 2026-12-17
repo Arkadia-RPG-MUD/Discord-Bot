@@ -202,13 +202,6 @@ func clockEmbed(name string, v calendar.View) M {
 	return card
 }
 
-var eventPolish = strings.NewReplacer(
-	"Pelnia ksiezyca", "Pełnia księżyca", "Pelnia Mannslieb", "Pełnia Mannslieb",
-	"Now Mannslieb", "Nów Mannslieb", "bezksiezycowa", "bezksiężycowa",
-	"Blogoslawienstwo", "Błogosławieństwo", "Pierwszy Lyk", "Pierwszy Łyk",
-	"Pierwszy dzien", "Pierwszy dzień",
-)
-
 func agendaEmbed(name string, v calendar.View, single bool) M {
 	icon, color := "🌿", 0x48BAA3
 	if v.Domain == "imperium" {
@@ -226,7 +219,7 @@ func agendaEmbed(name string, v calendar.View, single bool) M {
 		if i >= 8 || (!single && i >= 6) {
 			break
 		}
-		label := eventPolish.Replace(e.Name)
+		label := calendar.EventLabel(e.Name)
 		icon := "✦"
 		switch {
 		case strings.HasPrefix(label, "Pełnia"):

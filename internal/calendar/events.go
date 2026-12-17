@@ -7,8 +7,9 @@ func (s *Service) night(d string,day int,name string) occurrence {
  _,dark:=s.hours(d,day);light,_:=s.hours(d,int(mod(int64(day),yearSeconds(d)/daySeconds))+1)
  return occurrence{name,day,dark,int64(24-dark+light)*hourSeconds}
 }
-func (s *Service) events(d string,phase,now int64) []Event{
- cycle:=yearSeconds(d)
+const forecastName = "Geheimnisnacht (prognoza)"
+
+func (s *Service) annualOccurrences(d string) []occurrence{
  var defs []occurrence
  for _,h:=range holidays(d){
   hour:=0
@@ -30,6 +31,19 @@ func (s *Service) events(d string,phase,now int64) []Event{
    day,_:=dayOf(d,x.m,x.n);defs=append(defs,occurrence{"Pelnia Mannslieb",day,21,0})
   }
  }
+ return defs
+}
+
+func (s *Service) events(d string,phase,now int64) []Event{
+ out:=s.allEvents(d,phase,now)
+ if len(out)>8{out=out[:8]}
+ return out
+}
+
+// Keep the full set for reminder planning, independent of the short agenda.
+func (s *Service) allEvents(d string,phase,now int64) []Event{
+ cycle:=yearSeconds(d)
+ defs:=s.annualOccurrences(d)
  out:=make([]Event,0,len(defs)+1)
  add:=func(o occurrence,start int64){
   t:=now+start;date:=dateLabel(d,o.day);if o.hour>0{date+=fmt.Sprintf(" %02d:00",o.hour)}
@@ -51,7 +65,7 @@ func (s *Service) events(d string,phase,now int64) []Event{
    type option struct{o occurrence;start int64;distance int}
    var candidates []option
    for _,x:=range []struct{m string;n int}{{"Nachgeheim",1},{"Nachgeheim",26},{"Erntezeit",18},{"Brauzeit",9},{"Kaldezeit",1}}{
-    day,_:=dayOf(d,x.m,x.n);o:=s.night(d,day+1,"Geheimnisnacht (prognoza)")
+    day,_:=dayOf(d,x.m,x.n);o:=s.night(d,day+1,forecastName)
     diff:=mod(int64(o.day-1)*daySeconds+int64(o.hour)*hourSeconds-phase,cycle)
     if diff>cycle-o.span{diff-=cycle}
     for y:=0;y<4;y++{start:=diff+int64(y)*cycle;t:=time.Unix(now+start,0).In(warsaw);m:=t.Hour()*60+t.Minute();if m>=1200&&m<=1320{distance:=m-1285;if distance<0{distance=-distance};candidates=append(candidates,option{o,start,distance})}}
@@ -64,6 +78,5 @@ func (s *Service) events(d string,phase,now int64) []Event{
   }
  }
  sort.SliceStable(out,func(i,j int)bool{return out[i].Start<out[j].Start})
- if len(out)>8{out=out[:8]}
  return out
 }

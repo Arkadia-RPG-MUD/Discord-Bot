@@ -84,6 +84,8 @@ type Service struct {
  clocks map[string]Anchor
  world worldState
  worldClaimUntil int64
+ holidayRules holidayRules
+ delivery holidayDelivery
  stats map[string]SyncStats
  table schedule
  sky map[string]skySample
@@ -100,6 +102,7 @@ func Open(path string, zone *time.Location) (*Service,error) {
  } else if !os.IsNotExist(e){return nil,e}
  if err:=s.loadSchedule();err!=nil{return nil,err}
  if err:=s.loadWorld();err!=nil{return nil,err}
+ if err:=s.loadHolidayRules();err!=nil{return nil,err}
  s.loadStats()
  return s,nil
 }

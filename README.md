@@ -1,6 +1,23 @@
-# Arkadia Bot — framework gildii v0.10.13
+# Arkadia Bot — framework gildii v0.10.14
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.10.14 — Przypomnienia o świętach na Discordzie
+
+Wejdź w **Administracja → Ustawienia kalendarza → Przypomnienia o świętach** (`/admin/calendar?tab=holidays`). Ustawienia są wspólne dla gildii. Po aktualizacji wszystkie przypomnienia o świętach oraz wzmianka `@here` są wyłączone.
+
+1. Wybierz Ishtar lub Imperium albo wyszukaj święto. Dostępny jest cały kalendarz obu domen, również bez aktualnej synchronizacji.
+2. W wierszu święta zaznacz 24 h, 6 h, 1 h, 30 min, 15 min lub **Start**. W polu **Inne (min)** możesz wpisać np. `5, 90`. Czasy są rzeczywiste. Jedno święto może mieć do 12 różnych terminów od 0 do 10 080 minut (7 dni) przed rozpoczęciem. Powtarzające się wartości są łączone.
+3. Przykładowo zaznacz **1 h** i **Start** przy Saovine oraz **15 min** przy pełni Mannslieba. Każda kolejna pełnia w Imperium dostanie własne przypomnienie. Pełnie w Ishtarze mają osobny wiersz. **Wyczyść** wyłącza przypomnienia w danym wierszu.
+4. Wybierz **Zapisz zmiany**. Zapis obejmuje obie domeny, także wiersze ukryte przez filtr. Zmiany terminów działają od najbliższego sprawdzenia, bez restartu usługi. Jeśli inny administrator zapisał zmiany w międzyczasie, odśwież formularz.
+
+### Wysyłka
+
+- Bot używa **kanału przypomnień o kluczach** z **Administracja → Discord** (początkowo `DISCORD_REMINDER_CHANNEL_ID`). Stałe wiadomości w kanale kalendarza działają niezależnie. Każdy, kto ma dostęp do kanału przypomnień, widzi wiadomości o świętach. Wzmianka `@here` wymaga odpowiednich uprawnień bota.
+- Wysyłka wymaga włączonego Kalendarza, `REMINDER_ENABLED=true`, kanału przypomnień i tokenu bota. Dotychczasowe `REMINDER_HOURS` oraz `REMINDER_KINDS` dotyczą wyłącznie przedmiotów. Zmiana samego kanału Discorda wymaga restartu usługi. Wdrożenie tej wersji nie wymaga ponownej rejestracji komend ani zmian w profilu Mudleta.
+- Serwer co 10 sekund przelicza terminy na podstawie zegara danej domeny i tabeli pór dnia. Działają LOCK, HOLDOVER i świeży czas przybliżony (oznaczony w wiadomości). Brak zegara, niepewna data, nieaktualny odczyt lub DESYNC wstrzymują przypomnienia tylko dla tej domeny.
+- Obowiązuje cisza nocna z przypomnień o kluczach, domyślnie 23:00–06:00 w `APP_TZ`. Bot pomija terminy z tego okresu. Przy błędzie Discorda ponawia próbę w ciągu minuty od terminu. Nie nadrabia starszych alarmów ani zapowiedzi po rozpoczęciu wydarzenia. Także chwilowe zjawiska, np. pełnia Mannslieba, obsługują **Start**.
+- Do kopii zapasowej włącz `<CALENDAR_FILE>.holidays.json` (ustawienia) i dotychczasowy `REMINDER_STATE_FILE` (potwierdzenia wysyłek). Dotychczasowe dane przypomnień działają bez ręcznej migracji. Bot rozróżnia termin, domenę, święto i dzień w grze, co ogranicza duplikaty po restarcie i po korekcie zegara.
 
 ## v0.10.13 — Publiczne zegary i prognoza Apokalipsy
 

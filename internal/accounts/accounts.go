@@ -528,7 +528,7 @@ func webRoute(path string) (module string, admin bool, exists bool) {
 	switch path {
 	case "/timer":
 		return "timer", false, true
-	case "/calendar/reset", "/admin/calendar":
+	case "/calendar/reset", "/admin/calendar", "/admin/calendar/holidays.js":
 		return "calendar", true, true
 	case "/calendar", "/calendar/status", "/calendar/calendar.js":
 		return "calendar", false, true

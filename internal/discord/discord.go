@@ -127,12 +127,21 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 	listKind := ""
 	switch i.Type {
 	case 2, 4:
+		if i.Type == 2 && (i.Data.Name == "lg" || i.Data.Name == "bp") {
+			return h.registryCommand(ctx, i.Data.Name, i.Data.Options)
+		}
 		if i.Data.Name != "bot" || len(i.Data.Options) != 1 || len(i.Data.Options[0].Options) != 1 {
 			return msg("Nieznana komenda")
 		}
 		module = i.Data.Options[0].Name
 		sub := i.Data.Options[0].Options[0]
 		cmd = sub.Name
+		if module == "lg" || module == "bp" {
+			if i.Type == 2 && (module == "lg" && cmd == "list" || module == "bp" && cmd == "search") {
+				return h.registryCommand(ctx, module, sub.Options)
+			}
+			return msg("Nieznana komenda")
+		}
 		for _, o := range sub.Options {
 			p[o.Name] = fmt.Sprint(o.Value)
 		}
@@ -157,6 +166,9 @@ func (h Handler) handle(ctx context.Context, i Interaction) M {
 			return M{"type": 8, "data": M{"choices": choices}}
 		}
 	case 3:
+		if parts := strings.SplitN(i.Data.CustomID, ":", 4); len(parts) == 4 && parts[0] == "reg" {
+			return h.registryPage(ctx, parts[1], parts[3], parts[2], true)
+		}
 		if i.Data.CustomID == "timer:finish" {
 			if len(i.Data.Values) != 1 {
 				return msg("Wybierz jeden klucz.")
@@ -487,10 +499,12 @@ func nameOption() M {
 }
 func Command() M {
 	id := option("id", "ID przedmiotu", true, 3)
-	return M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("done", "Oznacz klucz jako zrobiony i przenieś do archiwum", id), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Zrobione klucze, usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "calendar", "description": "Kalendarz Arkadii", "options": []M{sub("list", "Nadchodzące święta", option("domain", "Domena", false, 3, "ishtar", "imperium", "all")), sub("clock", "Czas, jasność i pora roku", option("domain", "Domena", false, 3, "ishtar", "imperium", "all"))}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
+	cmd := M{"name": "bot", "description": "Framework gildii Arkadii", "type": 1, "options": []M{{"type": 2, "name": "timer", "description": "Klucze i magia", "options": []M{sub("add", "Dodaj klucz lub magię", nameOption(), option("allies", "Gildie po przecinku; puste = własny", false, 3), option("taken_at", "Data wyjęcia; puste = teraz", false, 3), option("location", "Miejsce wyjęcia", false, 3)), sub("check", "Wyszukaj przedmiot w katalogu", option("name", "Fragment nazwy", true, 3)), sub("list", "Lista przedmiotów", option("kind", "Typ", false, 3, "key", "magic")), sub("show", "Karta przedmiotu", id), sub("edit", "Edytuj datę, ważność lub sojuszników", id, option("taken_at", "Data wyjęcia", false, 3), option("hours", "Ważność w godzinach", false, 4), option("allies", "Sojusznicy; puste = własny (lub formularz)", false, 3), option("location", "Lokalizacja", false, 3)), sub("done", "Oznacz klucz jako zrobiony i przenieś do archiwum", id), sub("delete", "Usuń przedmiot z aktywnego rejestru", id), sub("archive", "Zrobione klucze, usunięte i wygasłe przedmioty"), sub("keys", "Katalog kluczy i lokacje użycia")}}, {"type": 2, "name": "calendar", "description": "Kalendarz Arkadii", "options": []M{sub("list", "Nadchodzące święta", option("domain", "Domena", false, 3, "ishtar", "imperium", "all")), sub("clock", "Czas, jasność i pora roku", option("domain", "Domena", false, 3, "ishtar", "imperium", "all"))}}, {"type": 2, "name": "info", "description": "Informacje o aplikacji", "options": []M{sub("version", "Aktualna wersja bota")}}}}
+	cmd["options"] = append(cmd["options"].([]M), registryGroups()...)
+	return cmd
 }
 
-// Register uses POST upsert for /bot; it does not overwrite unrelated commands.
+// Register upserts only the three commands owned by ArkadiaBot.
 func Register(ctx context.Context, app, guild, token string) error {
 	if app == "" || guild == "" || token == "" {
 		return fmt.Errorf("DISCORD_APP_ID, DISCORD_GUILD_ID i DISCORD_BOT_TOKEN są wymagane")
@@ -500,7 +514,16 @@ func Register(ctx context.Context, app, guild, token string) error {
 			return fmt.Errorf("invalid Discord ID")
 		}
 	}
-	b, _ := json.Marshal(Command())
+	for _, command := range append([]M{Command()}, registryCommands()...) {
+		if err := registerCommand(ctx, app, guild, token, command); err != nil {
+			return fmt.Errorf("/%s: %w", command["name"], err)
+		}
+	}
+	return nil
+}
+
+func registerCommand(ctx context.Context, app, guild, token string, command M) error {
+	b, _ := json.Marshal(command)
 	url := "https://discord.com/api/v10/applications/" + app + "/guilds/" + guild + "/commands"
 	req, e := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
 	if e != nil {

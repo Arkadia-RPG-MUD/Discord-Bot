@@ -8,6 +8,7 @@ import (
 	"arkadia-bot/internal/core"
 	"arkadia-bot/internal/discord"
 	"arkadia-bot/internal/mobs"
+	"arkadia-bot/internal/registry"
 	"arkadia-bot/internal/radar"
 	"arkadia-bot/internal/timer"
 	"arkadia-bot/internal/webui"
@@ -56,7 +57,7 @@ func main() {
 		if e := discord.Register(context.Background(), os.Getenv("DISCORD_APP_ID"), dc.Guild, os.Getenv("DISCORD_BOT_TOKEN")); e != nil {
 			log.Fatal(e)
 		}
-		log.Println("Zarejestrowano /bot")
+		log.Println("Zarejestrowano /bot, /lg, /bp")
 		return
 	}
 	zone, e := time.LoadLocation(env("APP_TZ", "Europe/Warsaw"))
@@ -126,7 +127,23 @@ func main() {
 	}
 	calendarEnabled, err := strconv.ParseBool(env("CALENDAR_ENABLED", "true"))
 	if err != nil {log.Fatal("CALENDAR_ENABLED: true/false")}
-	accountStore, err := accounts.Open(env("ACCOUNTS_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "accounts.json")), env("WEB_USER", "admin"), pass, map[string]bool{"timer": true, "map": radarEnabled, "mob": mobEnabled, "calendar": calendarEnabled}, true)
+	lgEnabled, err := strconv.ParseBool(env("LG_ENABLED", "true"))
+	if err != nil {
+		log.Fatal("LG_ENABLED: true/false")
+	}
+	bpEnabled, err := strconv.ParseBool(env("BP_ENABLED", "true"))
+	if err != nil {
+		log.Fatal("BP_ENABLED: true/false")
+	}
+	if lgEnabled || bpEnabled {
+		path := env("REGISTRY_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "registry.json"))
+		reg, err := registry.Open(path, zone, lgEnabled, bpEnabled)
+		if err != nil {
+			log.Fatal(err)
+		}
+		reg.Register(mux, router)
+	}
+	accountStore, err := accounts.Open(env("ACCOUNTS_FILE", filepath.Join(filepath.Dir(env("DATA_FILE", "data/timers.json")), "accounts.json")), env("WEB_USER", "admin"), pass, map[string]bool{"timer": true, "map": radarEnabled, "mob": mobEnabled, "calendar": calendarEnabled, "lg": lgEnabled, "bp": bpEnabled}, true)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -121,7 +121,7 @@ def distribution(work,src,fmt,version):
     assert not (dest/'SHA256SUMS').exists()
     assert not (dest/'mudlet/ArkadiaBot.mpackage').exists()
     assert not list(src.glob('mudlet/*.mpackage'))
-    for name in ['scripts/build-mudlet-package.py','mudlet/arkadia_bot.lua','mudlet/arkadia_radar.lua','mudlet/arkadia_mob.lua','mudlet/arkadia_updater.lua','mudlet/arkadia_calendar.lua','mudlet/arkadia_config.lua']:
+    for name in ['scripts/build-mudlet-package.py','mudlet/arkadia_bot.lua','mudlet/arkadia_radar.lua','mudlet/arkadia_mob.lua','mudlet/arkadia_registry.lua','mudlet/arkadia_bp.lua','mudlet/arkadia_lg.lua','mudlet/arkadia_updater.lua','mudlet/arkadia_calendar.lua','mudlet/arkadia_config.lua']:
         assert (dest/name).read_bytes()==(src/name).read_bytes()
     # Execute the real tagged workflow release shell with fake GitHub API.
     # No YAML library dependency: extract the last run block.

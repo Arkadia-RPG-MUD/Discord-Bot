@@ -52,7 +52,18 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, 401)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	// Only authenticated registry scans and imports need a larger body.
+	limit := int64(16384)
+	batch := r.Header.Get("X-Arkadia-Batch")
+	if batch != "" {
+		u, ok := accounts.Principal(r)
+		if !ok || h.Accounts == nil || (batch != "lg" && batch != "bp") || !h.Accounts.Can(u, batch) {
+			http.NotFound(w, r)
+			return
+		}
+		limit = 512 << 10
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	var req core.Request
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
@@ -62,6 +73,10 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Decode(new(any)) != io.EOF {
 		http.Error(w, `{"error":"invalid JSON"}`, 400)
+		return
+	}
+	if batch != "" && (req.Module != batch || (req.Command != "import" && req.Command != "scan")) {
+		http.Error(w, "invalid batch", 400)
 		return
 	}
 	req.Actor = "mudlet/api"
@@ -76,7 +91,7 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 	if req.Module == "info" && req.Command == "modules" {
 		u, _ := accounts.Principal(r)
 		modules := []string{}
-		for _, module := range []string{"timer", "map", "mob", "calendar"} {
+		for _, module := range accounts.Modules {
 			if (h.Accounts != nil && h.Accounts.Can(u, module)) || (h.Accounts == nil && (module == "timer" || (module == "map" && h.RadarEnabled))) {
 				modules = append(modules, module)
 			}
@@ -86,6 +101,7 @@ func (h Handler) api(w http.ResponseWriter, r *http.Request) {
 			result["version"] = buildinfo.Version()
 			if u.Name != "" {
 				result["account"] = u.Name
+				result["admin"] = u.Admin
 			}
 		}
 		_ = json.NewEncoder(w).Encode(result)

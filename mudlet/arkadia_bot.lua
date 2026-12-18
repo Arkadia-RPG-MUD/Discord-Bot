@@ -19,7 +19,7 @@ end
 ArkadiaBot = ArkadiaBot or {}
 ArkadiaBot.url = ArkadiaBot.url or "https://bot.example.org/api/v1/command"
 ArkadiaBot.token = ArkadiaBot.token or "CHANGE_ME"
-ArkadiaBot.version = "0.10.16"
+ArkadiaBot.version = "0.11.0"
 
 -- Convert all displayed text, including API data, to printable ASCII.
 local asciiMap = {
@@ -55,6 +55,7 @@ local function ascii(s)
   s = s:gsub("[\194-\244][\128-\191]*", function(c) return asciiMap[c] or "?" end)
   return (s:gsub("[^\032-\126\n\t]", "?"))
 end
+ArkadiaBot.ascii=ascii
 local function out(s) echo(ascii(s)) end
 local function itemColor(kind)
   if kind == "magic" then setFgColor(100, 190, 255) -- blue
@@ -169,7 +170,11 @@ function ArkadiaBot.request(module, command, params, callback)
   local url=ArkadiaBot.url.."?request="..string.format("%.0f",getEpoch()*1000).."-"..ArkadiaBot.requestSerial
   local p={module=module,command=command,callback=callback,started=getEpoch(),serial=ArkadiaBot.requestSerial}
   ArkadiaBot.pendingRequests[url]=p
-  local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(data), url, ArkadiaBot.headers(ArkadiaBot.token)) end)
+  local headers=ArkadiaBot.headers(ArkadiaBot.token)
+  if (module=="lg" or module=="bp") and (command=="scan" or command=="import") then
+    headers["X-Arkadia-Batch"]=module
+  end
+  local ok,ret,err=pcall(function() return postHTTP(yajl.to_string(data), url, headers) end)
   local failure=ArkadiaBot.startError(ok,ret,err)
   if failure then takeRequest(url);traceRequest(p,"blad wysylania");if callback then callback(nil,failure);return end;out("\n[bot] "..operation(p)..": "..failure.."\n");return end
   p.timer=tempTimer(25,function()

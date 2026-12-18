@@ -1,0 +1,124 @@
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="revision" value="{{.Revision}}">{{end}}
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arkadia · {{.Title}}</title>
+  <link rel="stylesheet" href="/ui/ui.css"><link rel="stylesheet" href="/ui/menu.css">
+  <script src="/ui/ui.js" defer></script>
+</head>
+<body><main>
+{{.Menu}}
+<header><div>
+  <h1>{{.Title}}{{if .Archive}} · Archiwum{{end}}</h1>
+  {{if .LG}}
+  <p class="muted">Przy liście wpisz <code>/lg sprawdz</code>. Znak zapytania oznacza niepotwierdzone imię.</p>
+  {{else}}
+  <p class="muted">Mudlet pobiera zmiany automatycznie. Pełną synchronizację uruchomisz przez <code>/bp sync</code>.</p>
+  {{end}}
+</div>
+{{if and .Admin (not .LG)}}{{if .Archive}}<a class="button" href="/bp">Aktywne postacie</a>{{else}}<a class="button" href="/bp?archive=1">Archiwum</a>{{end}}{{end}}
+</header>
+<p class="notice toast" data-notice role="status" aria-live="polite"></p>
+{{if and .Admin (not .LG) (not .Archive)}}
+<section><details data-key="new"><summary>Dodaj postać</summary>
+  <form method="post" data-live>{{template "csrf" .}}<input type="hidden" name="action" value="save">
+    <div class="fields">
+      <label>Imię<input name="name" required maxlength="64"></label>
+      <label>Opis postaci<input name="short" required maxlength="160" placeholder="np. dziki roznooki elf"></label>
+      <label>Tytuł<input name="title" maxlength="320"></label>
+      <label>Gildia<select name="guild"><option value="">Brak</option>{{range .Guilds}}<option>{{.}}</option>{{end}}</select></label>
+    </div>
+    <div class="actions"><button class="primary">Dodaj do bazy</button><button type="button" data-cancel>Anuluj</button></div>
+  </form>
+</details></section>
+{{end}}
+<section>
+<form method="get" class="toolbar">
+  {{if .Archive}}<input type="hidden" name="archive" value="1">{{end}}
+  <label>Szukaj<input type="search" name="q" value="{{.Filter}}" maxlength="160" placeholder="{{if .LG}}Imię, opis, nagroda lub lokacja{{else}}Imię, opis, tytuł lub gildia{{end}}"></label>
+  <button>Szukaj</button>
+  {{if .Filter}}<a class="button" href="{{.Path}}{{if .Archive}}?archive=1{{end}}">Wyczyść filtr</a>{{end}}
+  <span class="pill">Wyniki · {{.Count}}</span>
+</form>
+{{if .LG}}
+<div class="table-wrap"><table class="responsive">
+<thead><tr><th>Opis postaci</th><th>Imię</th><th>Nagroda</th><th>Lokacja i ostatni skan</th><th>Akcje</th></tr></thead>
+<tbody>
+{{range $i,$row:=.Wanted}}
+<tr class="data-row">
+  <td><strong>{{.Description}}</strong></td>
+  <td data-label="Imię">
+   {{if .Name}}<strong>{{.Name}}</strong> {{.Guild}} <span class="pill ok">Potwierdzone</span>
+   {{else if .Suggestions}}<span class="key-text">?</span> {{range $n,$name:=.Suggestions}}{{if $n}} / {{end}}{{$name}}{{end}}
+   {{else}}<span class="muted">Nieznane</span>{{end}}
+   {{if and .GuildHint (not .Name)}}<small class="item-desc">Wskazówka z listu · {{.GuildHint}}</small>{{end}}
+  </td>
+  <td data-label="Nagroda" class="key-text">{{.Reward.String}}</td>
+  <td data-label="Lokacja"><a href="https://delwing.github.io/arkadia-mapa/?loc={{.Room}}" target="_blank" rel="noopener noreferrer">{{.Area}} · #{{.Room}}</a>
+   {{if .RoomName}}<small class="item-desc">{{.RoomName}}</small>{{end}}
+   <small class="item-desc">{{(.ScannedAt.In $.Zone).Format "02.01.2006 15:04"}}</small>
+  </td>
+  <td class="action-cell"><div class="row-actions"><button type="button" data-open="wanted-{{$i}}">{{if .Name}}Zmień imię{{else}}Przypisz imię{{end}}</button></div></td>
+</tr>
+<tr class="editor-row"><td colspan="5"><details id="wanted-{{$i}}">
+ <summary>Przypisanie imienia · {{.Description}}</summary>
+ <form method="post" data-live>{{template "csrf" $}}
+   <input type="hidden" name="action" value="assign"><input type="hidden" name="room" value="{{.Room}}"><input type="hidden" name="description" value="{{.Description}}">
+   <div class="fields">
+    <label>Wybierz imię<select name="choice"><option value="">Bez przypisania</option>
+      {{range .Suggestions}}<option value="{{.}}" {{if eq . $row.Name}}selected{{end}}>{{.}}</option>{{end}}
+    </select></label>
+    <label>Lub wpisz inne imię<input name="custom" maxlength="64" placeholder="Ma pierwszeństwo przed wyborem"></label>
+    {{if $.CanAdd}}<label><input type="checkbox" name="add_bp">Dodaj do bazy postaci, jeśli brakuje tej pary</label>{{end}}
+   </div>
+   <div class="actions"><button class="primary">Zapisz dla tej lokacji</button><button type="button" data-cancel>Anuluj</button></div>
+ </form>
+ {{if $.Admin}}
+ <form class="subform" method="post" data-live data-confirm="Usunąć cały list ze wszystkimi pozycjami w tej lokacji?">
+   {{template "csrf" $}}<input type="hidden" name="action" value="remove"><input type="hidden" name="room" value="{{.Room}}">
+   <div class="row-actions"><label><input type="checkbox" name="confirm" value="yes" required>Potwierdzam usunięcie całego listu z lokacji #{{.Room}}</label><button class="danger">Usuń list</button></div>
+ </form>
+ {{end}}
+</details></td></tr>
+{{else}}<tr><td class="empty" colspan="5">{{if .Filter}}Brak pasujących wpisów.{{else}}Brak listów. Zeskanuj pierwszy list w Mudlecie przez /lg sprawdz.{{end}}</td></tr>{{end}}
+</tbody></table></div>
+{{else}}
+<div class="table-wrap"><table class="responsive">
+<thead><tr><th>Imię</th><th>Opis</th><th>Tytuł</th><th>Gildia</th>{{if .Admin}}<th>Akcje</th>{{end}}</tr></thead>
+<tbody>
+{{range $i,$row:=.People}}
+<tr class="data-row">
+ <td><strong>{{.Name}}</strong></td><td data-label="Opis">{{.Short}}</td>
+ <td data-label="Tytuł">{{if .Title}}{{.Title}}{{else}}—{{end}}</td>
+ <td data-label="Gildia">{{if .Guild}}<span class="pill key">{{.Guild}}</span>{{else}}—{{end}}</td>
+ {{if $.Admin}}<td class="action-cell"><div class="row-actions"><button type="button" data-open="person-{{.ID}}">{{if .Archived}}Przywróć{{else}}Edytuj{{end}}</button></div></td>{{end}}
+</tr>
+{{if $.Admin}}
+<tr class="editor-row"><td colspan="5"><details id="person-{{.ID}}">
+ <summary>{{if .Archived}}Przywracanie{{else}}Edycja{{end}} · {{.Name}}</summary>
+ <form method="post" data-live>
+  {{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="save">
+  <div class="fields">
+   <label>Imię<input name="name" required value="{{.Name}}" maxlength="64"></label>
+   <label>Opis postaci<input name="short" required value="{{.Short}}" maxlength="160"></label>
+   <label>Tytuł<input name="title" value="{{.Title}}" maxlength="320"></label>
+   <label>Gildia<select name="guild"><option value="">Brak</option>{{range $.Guilds}}<option {{if eq . $row.Guild}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+  </div>
+  <p class="muted">Zmiana opisu cofnie powiązania ze starym opisem na listach gończych.</p>
+  <div class="actions"><button class="primary">{{if .Archived}}Przywróć do bazy{{else}}Zapisz zmiany{{end}}</button><button type="button" data-cancel>Anuluj</button></div>
+ </form>
+ {{if not .Archived}}<form method="post" class="subform" data-live data-confirm="Archiwizacja usunie powiązania z listami gończymi. Zachować kopie lokalne i przenieść postać do archiwum?">
+   {{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="archive">
+   <button class="danger">Przenieś do archiwum</button>
+ </form>{{end}}
+</details></td></tr>
+{{end}}
+{{else}}<tr><td class="empty" colspan="5">Brak postaci w tym widoku.</td></tr>{{end}}
+</tbody></table></div>
+{{end}}
+{{if gt .Pages 1}}<nav class="actions" aria-label="Strony wyników">
+ {{if .Prev}}<a href="{{.Prev}}">Poprzednia</a>{{end}}<span>{{.Page}} / {{.Pages}}</span>{{if .Next}}<a href="{{.Next}}">Następna</a>{{end}}
+</nav>{{end}}
+</section>
+</main></body></html>

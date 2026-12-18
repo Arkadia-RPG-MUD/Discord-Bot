@@ -29,17 +29,17 @@ function postHTTP(data,url,headers) posts[#posts+1]={url=url,headers=headers,dat
 function getHTTP(url) gets[#gets+1]=url;return true end
 -- Only configuration JSON is serialized as text in this mock.
 yajl={to_string=function(d)
- if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"mob_map":%s,"mob_delay_ms":%d,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_system_auto":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.mob_map),d.mob_delay_ms or 500,tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_system_auto),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
+ if d.server~=nil then return string.format('{"debug":%s,"server":"%s","token":"%s","mob_enabled":%s,"lg_enabled":%s,"bp_enabled":%s,"mob_map":%s,"mob_delay_ms":%d,"radar_enabled":%s,"auto_update":%s,"calendar_enabled":%s,"calendar_system_auto":%s,"calendar_clock":%s,"calendar_clock_x":%d,"calendar_clock_y":%d}',tostring(d.debug),d.server,d.token,tostring(d.mob_enabled),tostring(d.lg_enabled),tostring(d.bp_enabled),tostring(d.mob_map),d.mob_delay_ms or 500,tostring(d.radar_enabled),tostring(d.auto_update),tostring(d.calendar_enabled),tostring(d.calendar_system_auto),tostring(d.calendar_clock),d.calendar_clock_x,d.calendar_clock_y) end;return d
 end,to_value=function(s)
  if type(s)=="table" then return s end
  local d={server=s:match('"server":"([^"]*)"'),token=s:match('"token":"([^"]*)"')}
- for _,k in ipairs({"debug","mob_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
+ for _,k in ipairs({"debug","mob_enabled","lg_enabled","bp_enabled","mob_map","radar_enabled","auto_update","calendar_enabled","calendar_system_auto","calendar_clock"}) do local v=s:match('"'..k..'":(%a+)');if v=='true' or v=='false' then d[k]=v=='true' end end
  for _,k in ipairs({"calendar_clock_x","calendar_clock_y","mob_delay_ms"}) do d[k]=tonumber(s:match('"'..k..'":(-?%d+)')) end
  return d
 end}
 local function loadPackage()
  if arg[2] then dofile(arg[2]);return end
- for _,f in ipairs({'arkadia_bot','arkadia_radar','arkadia_mob','arkadia_updater','arkadia_calendar','arkadia_config'}) do dofile('mudlet/'..f..'.lua') end
+ for _,f in ipairs({'arkadia_bot','arkadia_radar','arkadia_mob','arkadia_registry','arkadia_bp','arkadia_lg','arkadia_updater','arkadia_calendar','arkadia_config'}) do dofile('mudlet/'..f..'.lua') end
 end
 local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
 -- Simulate the legacy tracker (its real script registers exactly these collections).
@@ -60,7 +60,8 @@ assert(table.concat(output):find("/bot config token TOKEN",1,true))
 assert(mob_tracker==nil and not old.config.auto_add_enabled and old.cleared)
 assert(not aliases[legacyAlias] and not events[legacyEvent] and not timers[legacyTimer])
 local function checkAliases()
- assert(count(aliases)==5 and aliases[unrelatedAlias])
+ assert(count(aliases)==7 and aliases[unrelatedAlias])
+ assert(aliases[ArkadiaBot.shortAliases.lg] and aliases[ArkadiaBot.shortAliases.bp])
  local a=assert(aliases[ArkadiaBot.configAlias]);assert(a.regex=="^/bot(?:\\s+(.*))?\\s*$")
  assert(aliases[ArkadiaBot.shortAliases.mob].regex=="^/mob(?:\\s+(.*))?$")
  assert(aliases[ArkadiaBot.shortAliases.radar].regex=="^/radar(?:\\s+(.*))?$")
@@ -281,3 +282,47 @@ local quiet=#output;B.trace("TEST","hidden")
 assert(#output==quiet and not B.debugEnabled)
 loadPackage();assert(not B.debugEnabled)
 print("Local debug toggle, reload, secret redaction, API metadata and quiet mode PASS")
+
+-- Both registries use the same credentials, but separate account permissions
+-- and profile switches. No map is needed to read the shared state.
+local function registryLogin(acl)
+  fire("sysConnectionEvent")
+  fire("gmcp.room.time")
+  local n=#posts
+  assert(posts[n].data.command=="modules")
+  fire("sysPostHttpDone",posts[n].url,{modules=acl,admin=true})
+  for i=n+1,#posts do
+    assert(posts[i].data.command=="state")
+    B.onDone(nil,posts[i].url,{revision=1,next=-1,items={}})
+  end
+  return #posts-n
+end
+assert(registryLogin({"lg","bp"})==2)
+assert(B.registry.lg.revision==1 and B.registry.bp.revision==1 and B.registry.admin)
+checkHelp(B.shortAliases.lg,"/lg help","lg")
+checkHelp(B.shortAliases.bp,"/bp help","bp")
+runAlias(B.shortAliases.lg,"/lg off")
+runAlias(B.shortAliases.bp,"/bp off")
+loadPackage()
+assert(registryLogin({"lg","bp"})==0)
+runAlias(B.shortAliases.bp,"/bp on")
+assert(posts[#posts].data.module=="bp")
+local late=posts[#posts].url
+fire("sysDisconnectionEvent")
+B.onDone(nil,late,{revision=4,next=-1,items={}})
+assert(not B.registry.bp.revision)
+assert(registryLogin({"lg"})==0)
+local beforeDenied=#posts
+runAlias(B.shortAliases.bp,"/bp sync")
+assert(#posts==beforeDenied and output[#output]:find("Brak dostepu",1,true))
+runAlias(B.shortAliases.lg,"/lg on")
+assert(posts[#posts].data.module=="lg")
+B.onDone(nil,posts[#posts].url,{revision=4,next=-1,items={}})
+amap={curr={id=321}}
+matches={"/lg_sprawdz","sprawdz"};aliases[B.shortAliases.lg].fn()
+assert(B.registry.lg.capture)
+fire("amapNewLocation")
+assert(not B.registry.lg.capture)
+B.uninstall()
+assert(count(aliases)==1 and count(events)==1 and count(timers)==0)
+print("Registry: separate permissions, shared aliases, saved switches, stale response, movement and uninstall PASS")

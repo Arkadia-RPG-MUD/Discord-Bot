@@ -1,6 +1,77 @@
-# Arkadia Bot — framework gildii v0.10.16
+# Arkadia Bot — framework gildii v0.11.0
 
 Samodzielny serwer Go 1.23+, Linux/Ubuntu. Jeden proces obsługuje WWW, Discord i Mudlet. Bez zależności Go spoza standardowej biblioteki i bez osobnej usługi bazy danych. Radar używa oryginalnej mapy DAT Delwinga i jego bibliotek przeglądarkowych. Bez Node.js, npm i konwersji na serwerze.
+
+## v0.11.0 — Listy gończe i baza postaci
+
+ArkadiaBot przechowuje jeden zestaw listów i jedną bazę postaci dla gildii. Zmiany na WWW są dostępne od razu dla kolejnych odczytów, także na Discordzie. Mudlet synchronizuje aktywne moduły po zalogowaniu i co 60 sekund. Możesz wymusić odświeżenie przez `/lg sync` lub `/bp sync`.
+
+### Aktualizacja z v0.10.16
+
+1. Zachowaj kopię katalogu danych serwera i pliku `Database_people.db` z profilu Mudleta. Zamknij Mudleta na czas kopiowania. Synchronizacja BP aktualizuje istniejące rekordy.
+2. Jeśli masz patch, w katalogu źródeł v0.10.16 wykonaj poniższe polecenia. Przy korzystaniu z kompletnych źródeł v0.11.0 pomiń oba polecenia `git apply`.
+
+   ```bash
+   git apply --check arkadia-bot-v0.11.0.patch
+   git apply arkadia-bot-v0.11.0.patch
+   go test ./...
+   make build
+   ```
+
+3. Wdróż nowy serwer w dotychczasowej usłudze. Po załadowaniu jej konfiguracji wykonaj `./arkadiabot register-discord` i zrestartuj usługę. Projektowy `scripts/deploy.sh` obsługuje rejestrację, jeśli wdrażasz zmiany z repozytorium i masz skonfigurowanego Discorda. Rejestrator aktualizuje `/bot`, `/lg` i `/bp`.
+4. W **Administracja → Użytkownicy** zaznacz **Listy gończe** i **Baza postaci** dla odpowiednich kont. Administrator ma oba moduły domyślnie. Pozostałe konta zachowują dotychczasowe uprawnienia. Jeden token obsługuje wszystkie przydzielone moduły.
+5. Wyłącz stary samodzielny skrypt `listy_goncze_v1` i jego aliasy. Pozostaw aktywne skrypty Arkadii i zachowaj ich pliki. Zaktualizuj pakiet ArkadiaBot w Mudlecie, a następnie użyj `/bot config test`. Paczkę możesz też zbudować przez `python3 scripts/build-mudlet-package.py`. Polecenie `/bot update now` pobiera wydanie dopiero po jego publikacji.
+6. Przy pierwszym uruchomieniu na koncie administratora wybierz profil z aktualną bazą Arkadii. Po zakończeniu synchronizacji wykonaj **`/bp import`**. Po jego zakończeniu możesz wykonać **`/lg import`**, jeśli w profilu istnieje wcześniejszy plik `listy_goncze_db.lua`. Każdy import można ponowić. Pozostali użytkownicy pobiorą zmiany automatycznie.
+
+Oba moduły są domyślnie włączone na serwerze. Opcje `LG_ENABLED=false` i `BP_ENABLED=false` wyłączają je niezależnie. Plik `REGISTRY_FILE` domyślnie nazywa się `registry.json` i powstaje obok `DATA_FILE`. Uwzględnij go w kopiach zapasowych. Podczas powrotu do v0.10.16 zachowaj ten plik. Sama zmiana wersji serwera nie cofa zmian w lokalnej bazie Mudleta.
+
+### Listy gończe
+
+| Polecenie w Mudlecie | Działanie |
+| --- | --- |
+| `/lg` lub `/lg elf` | Pokazuje wszystkie wpisy albo wyniki filtrowania. |
+| `/lg sprawdz` lub `/lg_sprawdz` | Wysyła dokładnie `przeczytaj list gonczy` i odczytuje strony listu w aktualnej lokacji. |
+| `/lg lokacje` i `/lg ostatni` | Wyświetla miejsca i czas skanów lub lokalny tekst ostatniego skanu. |
+| `/lg kolor` i `/lg mithryl` | Ustawia kolor i opcjonalny przelicznik mithrylu dla porównań nagród. |
+| `/lg test` | Uruchamia lokalny test parsera z 10 pozycjami. |
+| `/lg import` | Administrator wczytuje stare listy z brakujących lokacji. Data skanu korzysta ze strefy `APP_TZ`. |
+| `/lg sync`, `/lg on`, `/lg off`, `/lg status`, `/lg help` | Synchronizacja, auto-start, status i pomoc. |
+
+Na WWW otwórz **Listy gończe → Przypisz imię**. Wybierz właściwą sugestię lub wpisz inne imię. Własny wpis ma pierwszeństwo. **Bez przypisania** z pustym polem imienia cofa wybór. Wszyscy z dostępem do LG mogą potwierdzać imiona. Administrator może przy tym zaznaczyć dodanie brakującej pary do BP oraz usunąć cały list z lokacji.
+
+- Sugestie pochodzą z bazy serwera, dopisku na liście oraz imion znalezionych w lokalnej bazie dla danego opisu. Skan udostępnia te imiona, kwoty i miejsce listu. Surowe linie pozostają w profilu. Znak zapytania oznacza brak potwierdzenia, także gdy jest tylko jeden kandydat.
+- Przypisanie dotyczy opisu w konkretnej lokacji. Po ponownym skanie pozostaje przy nadal obecnym opisie. Wpisy nieobecne w nowym skanie znikają z listu w tej lokacji. Inne lokacje zachowują swoje dane. Przy pustym skanie, wykrytej niepełnej pozycji, zmianie lokacji lub konflikcie ze świeższym skanem serwer zachowuje ostatni prawidłowy zapis. W razie konfliktu ponów skan.
+- Kolorowane są opisy i potwierdzone imiona. Jawni wrogowie zachowują priorytet. LG nie dopisuje osób do listy wrogów ani nie tworzy skrótów bojowych. Parser rozpoznaje opisy złożone z trzech słów oraz nagrody w mithrylu, złocie, srebrze i miedzi.
+
+### Baza postaci
+
+| Polecenie w Mudlecie | Działanie |
+| --- | --- |
+| `/bp`, `/bp Mira`, `/bp WKS` | Wyszukuje po imieniu, opisie, tytule i gildii. Pokazuje do 25 wyników. |
+| `/bp import` | Wysyła z profilu administratora tylko imiona, opisy, tytuły i gildie, w partiach po 200. Serwer przyjmuje wyłącznie brakujące pary. |
+| `/bp sync` | Ponownie pobiera całą bazę i stosuje dane serwera w `scripts.people.db.people`. |
+| `/bp on`, `/bp off`, `/bp status`, `/bp help` | Auto-start, stan i pomoc. |
+
+Administrator edytuje postacie na WWW w **Bazie postaci**. ArkadiaBot jest źródłem aktualnych danych. Wspólne pola obejmują imię, opis, tytuł i gildię. Usunięcie tytułu lub gildii w formularzu czyści też lokalną wartość po synchronizacji. Notatki, oznaczenie wroga i ostatnia lokacja zostają w profilu. Nowe postacie otrzymują lokalnie nieznaną lokację. BP korzysta z numerów gildii z ArkadiaScripts. BK i PE mają wspólny kod 9, który przy imporcie jest zapisywany jako BK.
+
+Para imię i opis rozróżnia imienników i postacie o podobnym wyglądzie. Przy zmianie imienia lub opisu bot zapamiętuje do 12 wcześniejszych par, aby odnaleźć właściwy wpis w Mudlecie. Nowy opis cofa potwierdzenia przy starym opisie. Archiwizacja wyłącza postać ze wspólnej listy i dalszych aktualizacji, pozostawiając kopie w profilach. Przywracanie jest dostępne w archiwum WWW. Samo logowanie nie wysyła lokalnej bazy do serwera.
+
+Bez skryptów Arkadii można przeszukiwać pobraną bazę. Po ich wczytaniu lub wymianie bazy przez instalator klient ponawia synchronizację. W razie potrzeby wykonaj `/bp sync`. Krótkie polecenia mają też odpowiedniki `/bot lg ...` i `/bot bp ...`.
+
+### Discord
+
+Użyj `/lg`, `/lg szukaj:elf` albo `/bp szukaj:Mira`. Dostępne są także `/bot lg list` i `/bot bp search`. Wyniki zawierają po pięć pozycji, opcję `strona` i przyciski nawigacji. Odpowiedzi są prywatne dla wywołującego. Obowiązuje dotychczasowa kontrola serwera i ról Discorda. Te polecenia służą wyłącznie do odczytu.
+
+### Testy
+
+```bash
+go test -race ./...
+lua mudlet/arkadia_registry_test.lua
+lua mudlet/arkadia_config_test.lua "$(mktemp -d)"
+python3 scripts/test-release.py
+```
+
+Test modułów można dodatkowo uruchomić z katalogiem źródeł ArkadiaScripts jako pierwszym argumentem. Na serwerze testowym sprawdź z dwóch kont odczyt nowego listu, wybór imienia, zmianę tytułu i wynik `/przypomnij IMIE` w drugim profilu po synchronizacji.
 
 ## v0.10.16 — Potwierdzanie nowych lokacji mobów
 

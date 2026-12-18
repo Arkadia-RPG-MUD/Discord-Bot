@@ -13,11 +13,11 @@ import (
 // Navigation describes only the pages that the current visitor may access.
 // Account middleware builds it from the authenticated user's permissions.
 type Navigation struct {
-	Name, Character, CSRF string
-	Timer, Radar, Mob, Calendar bool
-	Admin, Discord        bool
-	Legacy                bool
-	MapAdmin              bool // Legacy Basic Auth map administration.
+	Name, Character, CSRF               string
+	Timer, Radar, Mob, Calendar, LG, BP bool
+	Admin, Discord                      bool
+	Legacy                              bool
+	MapAdmin                            bool // Legacy Basic Auth map administration.
 }
 
 type navigationKey struct{}
@@ -73,6 +73,12 @@ func Menu(r *http.Request, fallback ...Navigation) template.HTML {
 	}
 	if n.Mob {
 		d.Primary = append(d.Primary, link("/mobs", "Mob Tracker"))
+	}
+	if n.LG {
+		d.Primary = append(d.Primary, link("/lg", "Listy gończe"))
+	}
+	if n.BP {
+		d.Primary = append(d.Primary, link("/bp", "Baza postaci"))
 	}
 	if n.Calendar {
 		d.Primary = append(d.Primary, link("/calendar", "Kalendarz"))

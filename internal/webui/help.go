@@ -54,6 +54,19 @@ ID egzemplarza znajdziesz na WWW lub Discordzie. Pola edycji oddzielaj znakiem |
 /bot map off
 /bot map status - stan i zapisany auto-start
 /radar [on|off|status|help]`},
+		{"lg", `Listy goncze:
+/lg [filtr] - lista poszukiwanych, ? oznacza sugestie
+/lg sprawdz lub /lg_sprawdz - przeczytaj list gonczy w tej lokacji
+/lg lokacje | ostatni | kolor [kolor] | mithryl [kurs|reset] | test
+/lg sync | on | off | status | help
+/lg import - tylko admin, brakujace lokacje ze starej bazy
+Wybor imienia i usuwanie listu na WWW /lg.`},
+		{"bp", `Baza postaci:
+/bp [fraza] - szukaj po imieniu, opisie, tytule lub gildii
+/bp sync - pobierz i zastosuj pelna baze serwera
+/bp import - tylko admin, wyslij brakujace imiona, opisy, tytuly i gildie
+/bp on | off | status | help
+Edycja na WWW /bp. Notatki, wrogowie i lokacje pozostaja lokalne.`},
 		{"mob", `Mob Tracker:
 /bot mob help
 /bot mob on

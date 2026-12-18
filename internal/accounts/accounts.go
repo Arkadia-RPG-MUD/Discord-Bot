@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var Modules = []string{"timer", "map", "mob", "calendar"}
+var Modules = []string{"timer", "map", "mob", "calendar", "lg", "bp"}
 var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,48}$`)
 var discordRE = regexp.MustCompile(`^[0-9]{17,20}$`)
 
@@ -87,6 +87,12 @@ type attempt struct {
 	Until time.Time
 }
 type contextKey struct{}
+
+// AdminContext is set by authenticated middleware only, never by request JSON.
+func AdminContext(ctx context.Context) bool {
+	u, ok := ctx.Value(contextKey{}).(User)
+	return ok && u.Admin && !u.Disabled
+}
 
 func Principal(r *http.Request) (User, bool) {
 	u, ok := r.Context().Value(contextKey{}).(User)
@@ -495,7 +501,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if p == "/timer" || p == "/admin/mobs" || p == "/calendar/reset" || p == "/admin/calendar" {
+		if p == "/bp" || p == "/lg" || p == "/timer" || p == "/admin/mobs" || p == "/calendar/reset" || p == "/admin/calendar" {
 			if r.Method == "POST" {
 				if !parse(w, r) || !checkCSRF(w, r, v) {
 					return
@@ -508,7 +514,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 func (s *Store) withNavigation(r *http.Request, u User, v loginSession) *http.Request {
 	return ui.WithNavigation(r, ui.Navigation{
 		Name: u.Name, Character: u.Character, CSRF: v.CSRF,
-		Timer: s.Can(u, "timer"), Radar: s.Can(u, "map"), Mob: s.Can(u, "mob"), Calendar: s.Can(u, "calendar"),
+		Timer: s.Can(u, "timer"), Radar: s.Can(u, "map"), Mob: s.Can(u, "mob"), Calendar: s.Can(u, "calendar"), LG: s.Can(u, "lg"), BP: s.Can(u, "bp"),
 		Admin: u.Admin, Discord: u.Admin && s.Discord != nil,
 	})
 }
@@ -532,6 +538,8 @@ func webRoute(path string) (module string, admin bool, exists bool) {
 		return "calendar", true, true
 	case "/calendar", "/calendar/status", "/calendar/calendar.js":
 		return "calendar", false, true
+	case "/lg", "/bp":
+		return path[1:], false, true
 	case "/mobs":
 		return "mob", false, true
 	case "/admin/mobs":
